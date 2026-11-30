@@ -262,15 +262,12 @@ import kotlin.math.abs
         entry.paymentHash.isNotEmpty() && it.paymentHash == entry.paymentHash }.forEach { topup ->
         DetailSection("Credit top-up · ${sats(abs(topup.amountSat))}") {
           Text(topup.statusLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          CopyRow("Reference", topup.id)
-          topup.progress?.vtxoOutpoint?.takeIf { it.isNotEmpty() }?.let { CopyRow("Outpoint", it) }
         }
       }
       SettingsValue("Network", entry.rail)
       if (entry.counterparty.isNotBlank()) CopyRow("Destination", entry.counterparty)
       entry.progress?.let { detail ->
-        val phase = detail.phaseLabel.ifEmpty { detail.phase }
-        if (phase.isNotEmpty()) SettingsValue("Phase", diagnosticLabel(phase))
+        SettingsValue("Phase", entry.statusLabel)
         if (detail.txid.isNotEmpty()) {
           CopyRow("Transaction", detail.txid)
           val base = explorer.trimEnd('/').removeSuffix("/api").ifBlank { when (network) {
@@ -281,13 +278,11 @@ import kotlin.math.abs
           } }
           if (base.isNotEmpty()) TextButton({ uriHandler.openUri("$base/tx/${android.net.Uri.encode(detail.txid)}") }) { Text("View transaction") }
         }
-        if (detail.vtxoOutpoint.isNotEmpty()) CopyRow("Outpoint", detail.vtxoOutpoint)
         if (detail.preimage.isNotEmpty()) CopyRow("Payment proof", detail.preimage)
       }
-      CopyRow("Reference", entry.id)
       entry.progress?.paymentHash?.takeIf { it.isNotEmpty() }?.let { CopyRow("Payment hash", it) }
       entry.request?.lightningInvoice?.takeIf { it.isNotEmpty() }?.let { CopyRow("Invoice", it) }
-      entry.request?.onchainAddress?.takeIf { it.isNotEmpty() }?.let { CopyRow("On-chain", it) }
+      entry.request?.onchainAddress?.takeIf { it.isNotEmpty() }?.let { CopyRow("Bitcoin address", it) }
       if (entry.failureReason.isNotEmpty()) CopyRow("Status details", entry.failureReason)
     }
   }
