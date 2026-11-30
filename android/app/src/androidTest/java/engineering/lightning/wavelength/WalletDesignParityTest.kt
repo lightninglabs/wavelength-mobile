@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -80,6 +81,19 @@ class WalletDesignParityTest {
     assertEquals(quote, reviewed)
     compose.onNodeWithText("Use available balance").performClick()
     compose.onNodeWithContentDescription("Amount (sats)").assertTextEquals("3000")
+  }
+
+  @Test fun refreshActionStaysVisibleWhenTheFundsListScrolls() {
+    compose.setContent {
+      WalletTheme(dark.value) {
+        FundPage(Modifier, footer = { WalletButton("Start refresh") {} }) {
+          repeat(20) { index -> Text("Expiry group $index", Modifier.height(60.dp)) }
+        }
+      }
+    }
+    compose.onNodeWithText("Start refresh").assertIsDisplayed()
+    compose.onNodeWithText("Expiry group 19").performScrollTo().assertIsDisplayed()
+    compose.onNodeWithText("Start refresh").assertIsDisplayed()
   }
 
   @Test fun onChainRequestShowsTheFullAddressWithCopyAndShare() {
