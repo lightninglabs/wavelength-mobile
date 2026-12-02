@@ -52,17 +52,18 @@ private struct WalletDashboardView: View {
                 .disabled(!store.isReady)
                 .accessibilityIdentifier("wallet.receive")
             }
-            if let credit = store.balance?.creditAvailableSat, credit > 0 {
+            if let balance = store.balance,
+               (balance.creditAvailableSat ?? 0) > 0 || (balance.creditReservedSat ?? 0) > 0 {
                 VStack(spacing: 16) {
                     WalletDivider()
-                    NavigationLink(destination: CreditSettingsView()) {
+                    NavigationLink(destination: CreditBalanceView()) {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Credit")
                                 Text("Provider-held").font(.caption).foregroundStyle(WalletTheme.secondary)
                             }
                             Spacer()
-                            Text(WalletFormatting.sats(credit)).monospacedDigit()
+                            Text(WalletFormatting.sats(balance.creditAvailableSat ?? 0)).monospacedDigit()
                         }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -135,5 +136,22 @@ private struct WalletDashboardView: View {
             case .receive: ReceiveView().environmentObject(store)
             }
         }
+    }
+}
+
+/// Shows the provider-held balance and credit reserved by in-flight payments.
+private struct CreditBalanceView: View {
+    @EnvironmentObject private var store: WalletStore
+
+    var body: some View {
+        WalletPage {
+            WalletAmount(amount: store.balance?.creditAvailableSat ?? 0)
+            Text("Available provider-held credit").foregroundStyle(WalletTheme.secondary)
+            if let reserved = store.balance?.creditReservedSat, reserved > 0 {
+                ValueRow(label: "Reserved", value: WalletFormatting.sats(reserved))
+            }
+        }
+        .navigationTitle("Credit")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
