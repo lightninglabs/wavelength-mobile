@@ -1,5 +1,6 @@
 import XCTest
 import WalletKit
+@testable import Wavelength
 
 /// Live quotes use disposable, unfunded wallets. No payment is dispatched.
 final class SDKIntegrationTests: XCTestCase {
@@ -79,6 +80,33 @@ final class SDKIntegrationTests: XCTestCase {
         XCTAssertEqual(balance.confirmedSat, 0)
         XCTAssertEqual(balance.creditAvailableSat, 0)
         print("Micro payment quote: \(quote.amountSat) sat; top-up \(credit.creditTopupSat) sat; no dispatch")
+    }
+
+    func testFiatAmountPreparesAnAmountlessSignetInvoice() async throws {
+        guard let invoice = ProcessInfo.processInfo.environment["WAVELENGTH_AMOUNTLESS_SIGNET_INVOICE"],
+              invoice.hasPrefix("lntbs1") else {
+            throw XCTSkip("Set WAVELENGTH_AMOUNTLESS_SIGNET_INVOICE to a live amountless Signet invoice")
+        }
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let client = WalletClient()
+        addTeardownBlock {
+            try await client.stop()
+            try FileManager.default.removeItem(at: fixture)
+        }
+        var config = WalletConfig.signet(dataDir: fixture.path)
+        config.durableRoundRuntime = true
+        try await client.start(config)
+        _ = try await client.createWallet(walletPassword: Data(UUID().uuidString.utf8))
+        try await waitForServices(client)
+
+        let decoded = try await client.decodeInvoice(invoice, network: .signet)
+        XCTAssertNil(decoded.amountSat)
+        let original = ReceiveFiatAmount(value: 5, currency: .usd)
+        let rates = try await YadioRates.shared.table()
+        let sats = try XCTUnwrap(rates.satoshis(for: original))
+        let prepared = try await client.prepareSend(invoice: invoice, amountSat: sats)
+        XCTAssertEqual(prepared.amountSat, sats)
+        print("Amountless Signet preparation matched USD 5 at \(sats) sats. No dispatch.")
     }
 
     private func waitForServices(_ client: WalletClient) async throws {

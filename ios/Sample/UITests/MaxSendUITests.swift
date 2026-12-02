@@ -31,7 +31,7 @@ final class MaxSendUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--send-form-test", "-selectedNetwork", "signet", "-AppleLocale", "en_US",
-                               "-defaultReceiveCurrency", "USD", "-exchangeRateProvider", "Yadio"]
+                               "-defaultReceiveCurrency", "sats", "-exchangeRateProvider", "Yadio"]
         app.launch()
         let destination = app.textFields["send.destination"]
         XCTAssertTrue(destination.waitForExistence(timeout: 10))
@@ -39,6 +39,12 @@ final class MaxSendUITests: XCTestCase {
         destination.typeText(amountlessInvoice)
         let currency = app.buttons["send.currency"]
         XCTAssertTrue(currency.waitForExistence(timeout: 10))
+        XCTAssertTrue(currency.label.contains("sats"))
+        currency.tap()
+        let usd = app.buttons["USD"]
+        XCTAssertTrue(usd.waitForExistence(timeout: 5))
+        capture("iOS Send currency picker")
+        usd.tap()
         XCTAssertTrue(currency.label.contains("USD"))
         let field = app.textFields["send.amount"]
         field.tap()
@@ -46,6 +52,7 @@ final class MaxSendUITests: XCTestCase {
         let quote = app.staticTexts["send.satQuote"]
         XCTAssertTrue(quote.waitForExistence(timeout: 15))
         XCTAssertTrue(quote.label.hasSuffix(" sats"))
+        capture("iOS USD send quote")
         currency.tap()
         app.buttons["sats"].tap()
         XCTAssertFalse(quote.exists)
@@ -53,6 +60,13 @@ final class MaxSendUITests: XCTestCase {
         app.buttons["USD"].tap()
         XCTAssertTrue(quote.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, "25.50")
+    }
+
+    private func capture(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
     }
 
     private func checkAmountSwitch(_ app: XCUIApplication, amount: String, screenshot: String) {
