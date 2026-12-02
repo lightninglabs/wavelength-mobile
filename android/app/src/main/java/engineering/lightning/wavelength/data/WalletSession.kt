@@ -241,10 +241,6 @@ class WalletSession(private val context: Context) {
     preferences.authentication(value); mutable.update { it.copy(authentication = value) }
     if (!value && state.value.phase == WalletPhase.LOCKED) open()
   }
-  fun saveCredit(value: CreditLimits) = preferenceChange {
-    preferences.credit(state.value.network, value)
-    mutable.update { it.copy(settings = preferences.network(it.network)) }
-  }
   private fun preferenceChange(action: () -> Unit) {
     try { action() } catch (error: Exception) { reportError(error) }
   }

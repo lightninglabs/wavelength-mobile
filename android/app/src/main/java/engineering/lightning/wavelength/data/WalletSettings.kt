@@ -89,8 +89,11 @@ class WalletPreferences(context: Context) {
 
   fun network(network: WalletNetwork): NetworkSettings {
     fun text(key: String) = preferences.getString("${network.wire}.$key", "").orEmpty()
-    return NetworkSettings(EndpointOverrides(text("operator"), text("swap"), text("esplora")),
-      CreditLimits(preferences.getLong("${network.wire}.credit", 10_000), preferences.getLong("${network.wire}.topup", 10_000)))
+    // Keep saved caps, including zero, before falling back to the standard send limits.
+    val defaults = CreditLimits()
+    val credit = CreditLimits(preferences.getLong("${network.wire}.credit", defaults.use),
+      preferences.getLong("${network.wire}.topup", defaults.topup))
+    return NetworkSettings(EndpointOverrides(text("operator"), text("swap"), text("esplora")), credit)
   }
   fun select(network: WalletNetwork) { check(preferences.edit().putString("network", network.wire).commit()) { "Could not save the selected network." } }
   fun appearance(value: WalletAppearance) { check(preferences.edit().putString("appearance", value.name).commit()) { "Could not save appearance." } }
@@ -99,8 +102,5 @@ class WalletPreferences(context: Context) {
     val valid = value.validated()
     check(preferences.edit().putString("${network.wire}.operator", valid.operator).putString("${network.wire}.swap", valid.swap)
       .putString("${network.wire}.esplora", valid.esplora).commit()) { "Could not save the connection." }
-  }
-  fun credit(network: WalletNetwork, value: CreditLimits) {
-    check(preferences.edit().putLong("${network.wire}.credit", value.use).putLong("${network.wire}.topup", value.topup).commit()) { "Could not save credit limits." }
   }
 }

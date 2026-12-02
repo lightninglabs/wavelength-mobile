@@ -146,7 +146,7 @@ import kotlin.math.abs
       WalletScreen.REFRESH -> { key(state.network) { RefreshScreen(session, state.network, page, showsRefreshReceipt) }; return@Scaffold }
       WalletScreen.EXIT -> { CooperativeExitScreen(session, state.network, page); return@Scaffold }
       WalletScreen.SECURITY -> { SecurityScreen(session, state, page, authenticate); return@Scaffold }
-      WalletScreen.CREDIT -> { CreditScreen(session, state, page, back); return@Scaffold }
+      WalletScreen.CREDIT -> { CreditScreen(state, page); return@Scaffold }
       WalletScreen.CONNECTION -> { ConnectionScreen(session, state, page); return@Scaffold }
       WalletScreen.ACTIVITY -> {
         val entry = state.activity.firstOrNull { it.id == selected } ?: state.notificationEntry?.takeIf { it.id == selected }
@@ -176,7 +176,7 @@ import kotlin.math.abs
         Spacer(Modifier.height(24.dp))
       }
       item(key = "wallet.actions") { PaymentActions(session, state) }
-      state.balance?.takeIf { it.creditAvailableSat > 0 }?.let { balance ->
+      state.balance?.takeIf { it.creditAvailableSat > 0 || it.creditReservedSat > 0 }?.let { balance ->
         item(key = "wallet.credit") {
           HorizontalDivider(); Spacer(Modifier.height(16.dp))
           Row(Modifier.fillMaxWidth().clickable { navigate(WalletScreen.CREDIT) }.heightIn(min = 44.dp), horizontalArrangement = Arrangement.SpaceBetween) {

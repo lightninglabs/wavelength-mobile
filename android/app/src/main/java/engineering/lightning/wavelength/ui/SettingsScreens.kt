@@ -37,7 +37,6 @@ internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Cooperativ
     SettingsNavigation("Refresh", Icons.Outlined.Refresh) { navigate(WalletScreen.REFRESH) }; HorizontalDivider()
     SettingsNavigation("Unilateral exit", Icons.Outlined.ArrowOutward) { navigate(WalletScreen.UNILATERAL) }; HorizontalDivider()
     SettingsNavigation("Recovery", Icons.Outlined.Restore) { navigate(WalletScreen.RECOVERY) }; HorizontalDivider()
-    SettingsNavigation("Credit", Icons.Outlined.Toll) { navigate(WalletScreen.CREDIT) }; HorizontalDivider()
     SettingsNavigation("Cooperative exit", Icons.Outlined.ArrowOutward) { navigate(WalletScreen.EXIT) }; HorizontalDivider()
     if (diagnostics) { SettingsNavigation("Diagnostics", Icons.Outlined.MonitorHeart) { navigate(WalletScreen.DIAGNOSTICS) }; HorizontalDivider() }
     SettingsNavigation("Appearance", Icons.Outlined.Contrast, state.appearance.title) { appearance = true }; HorizontalDivider()
@@ -107,18 +106,16 @@ internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Cooperativ
   }
 }
 
-@Composable internal fun CreditScreen(session: WalletSession, state: WalletUiState, modifier: Modifier, back: () -> Unit) {
-  val credit = rememberTextFieldState(state.settings.credit.use.toString())
-  val topup = rememberTextFieldState(state.settings.credit.topup.toString())
-  val use = credit.text.toString().toLongOrNull(); val add = topup.text.toString().toLongOrNull()
+/** Show available and reserved provider credit without changing the saved limits. */
+@Composable internal fun CreditScreen(state: WalletUiState, modifier: Modifier) {
   Column(modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-    state.balance?.let { Amount(it.creditAvailableSat) } ?: CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-    Text("Provider-held", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    state.balance?.creditReservedSat?.takeIf { it > 0 }?.let { SettingsValue("Reserved", sats(it)) }
-    WalletField("Credit use limit (sats)", credit, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-    WalletField("Top-up limit (sats)", topup, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-    WalletButton("Save", use != null && add != null && use >= 0 && add >= 0) {
-      session.saveCredit(CreditLimits(use!!, add!!)); back()
+    val balance = state.balance
+    if (balance == null) {
+      CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+    } else {
+      Amount(balance.creditAvailableSat)
+      Text("Available provider-held credit", color = MaterialTheme.colorScheme.onSurfaceVariant)
+      if (balance.creditReservedSat > 0) SettingsValue("Reserved", sats(balance.creditReservedSat))
     }
   }
 }
