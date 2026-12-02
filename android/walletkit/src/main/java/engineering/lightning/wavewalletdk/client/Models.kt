@@ -323,6 +323,7 @@ data class CreditPreview(
   @SerialName("ConfirmedAmountSat") val confirmedSat: Long = 0,
   @SerialName("RemainingOutpoints") val remaining: List<String> = emptyList(),
   @SerialName("RemainingAmountSat") val remainingSat: Long = 0,
+  @SerialName("CompletedAtUnix") val completedAtUnix: Long? = null,
 )
 
 @Serializable

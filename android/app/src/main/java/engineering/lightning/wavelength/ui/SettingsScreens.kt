@@ -25,7 +25,7 @@ import androidx.fragment.app.FragmentActivity
 import engineering.lightning.wavelength.BuildConfig
 import engineering.lightning.wavelength.data.*
 
-internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Cooperative exit"), REFRESH("Refresh"), RECOVERY("Recovery"), UNILATERAL("Unilateral exit"), SWEEP("Send on-chain funds"), EXPORT("Recovery export"), SETTINGS("Settings"), CURRENCY("Currency"), CONNECTION("Connection"), SECURITY("Security"), NOTIFICATIONS("Notifications"), CREDIT("Credit"), ACTIVITY("Payment"), DIAGNOSTICS("Diagnostics") }
+internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Cooperative exit"), REFRESH("Refresh"), REFRESH_DETAIL("Refresh"), RECOVERY("Recovery"), UNILATERAL("Unilateral exit"), SWEEP("Send on-chain funds"), EXPORT("Recovery export"), SETTINGS("Settings"), CURRENCY("Currency"), CONNECTION("Connection"), SECURITY("Security"), NOTIFICATIONS("Notifications"), CREDIT("Credit"), ACTIVITY("Payment"), DIAGNOSTICS("Diagnostics") }
 
 @Composable internal fun SettingsScreen(session: WalletSession, state: WalletUiState, modifier: Modifier,
   navigate: (WalletScreen) -> Unit, diagnostics: Boolean = false) {

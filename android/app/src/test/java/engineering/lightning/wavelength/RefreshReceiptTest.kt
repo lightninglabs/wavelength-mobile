@@ -7,6 +7,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RefreshReceiptTest {
+  @Test fun onlyCompleteObservationsMoveReceiptsIntoHistory() {
+    val pending = RefreshReceipt(listOf("a:0", "b:0"), 2800, id = "first")
+    val ledger = RefreshLedger(current = pending)
+    val partial = RefreshObservation(false, true, 1, 1800, listOf("b:0"), 1000)
+    assertEquals(ledger, ledger.reconcile(partial, 2000))
+
+    val complete = partial.copy(complete = true, confirmedSat = 2800, completedAtUnix = 1000)
+    val settled = ledger.reconcile(complete, 2000)
+    assertEquals(listOf(CompletedRefresh("first", 2800, 1000)), settled.completed)
+    assertTrue(settled.current?.settledObservation()?.complete == true)
+    assertEquals(settled, settled.reconcile(complete.copy(completedAtUnix = 3000), 3000))
+  }
+
+  @Test fun legacyReceiptWithoutASettlementTimeStaysUndated() {
+    val legacy = RefreshReceipt(listOf("old:0"), 66_700)
+    val ledger = RefreshLedger(current = legacy)
+    val complete = RefreshObservation(complete = true)
+    assertEquals(CompletedRefresh("legacy", 66_700, null), ledger.reconcile(complete, 2000).completed.single())
+    assertEquals(CompletedRefresh("legacy", 66_700, 1000),
+      ledger.reconcile(complete.copy(completedAtUnix = 1000), 2000).completed.single())
+  }
+
   @Test fun onlyAuthoritativeRemainingInputsCanStartAnotherPreview() {
     val receipt = RefreshReceipt(listOf("a:0", "b:0"), 2800)
     val partial = RefreshObservation(false, true, 1, 1800, listOf("b:0"), 1000)

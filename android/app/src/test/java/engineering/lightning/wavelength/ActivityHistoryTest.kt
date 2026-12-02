@@ -4,11 +4,32 @@ import engineering.lightning.wavewalletdk.client.ActivityList
 import engineering.lightning.wavewalletdk.client.Entry
 import engineering.lightning.wavewalletdk.client.EntryProgress
 import engineering.lightning.wavelength.data.ActivityHistory
+import engineering.lightning.wavelength.data.CompletedRefresh
+import engineering.lightning.wavelength.data.activityItems
 import java.time.Instant
 import org.junit.Assert.*
 import org.junit.Test
 
 class ActivityHistoryTest {
+  @Test fun completedRefreshesRespectTheLoadedRangeAndBoardingPin() {
+    val history = ActivityHistory()
+    val boarding = row("board", 14).copy(kind = "deposit", status = "pending",
+      progress = EntryProgress(phase = "waiting_for_confirmation"))
+    val receipts = listOf(
+      CompletedRefresh("legacy", 400, null),
+      CompletedRefresh("new", 200, Instant.parse(row("new", 16).createdAt).epochSecond),
+      CompletedRefresh("older", 300, Instant.parse(row("older", 13).createdAt).epochSecond),
+    )
+    history.append(ActivityList(listOf(boarding, row("sent", 17), row("received", 15)), hasMore = true, nextCursor = "next"), null)
+    assertEquals(listOf("activity:board", "activity:sent", "refresh:new", "activity:received"),
+      activityItems(history.state, receipts).map { it.key })
+    assertEquals("next", history.state.nextCursor)
+
+    history.append(ActivityList(listOf(row("earliest", 12))), "next")
+    assertEquals(listOf("activity:board", "activity:sent", "refresh:new", "activity:received",
+      "refresh:older", "activity:earliest", "refresh:legacy"), activityItems(history.state, receipts).map { it.key })
+  }
+
   @Test fun historyCanGrowPastTheLegacySnapshotLimit() {
     val history = ActivityHistory()
     val rows = List(1001) { index ->

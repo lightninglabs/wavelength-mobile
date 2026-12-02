@@ -4,9 +4,49 @@ import engineering.lightning.wavewalletdk.client.RefreshObservation
 import engineering.lightning.wavewalletdk.client.WalletVTXO
 import java.io.File
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonTransformingSerializer
 
-@Serializable internal data class RefreshReceipt(val outpoints: List<String>, val amountSat: Long)
+@Serializable internal data class RefreshReceipt(
+  val outpoints: List<String>,
+  val amountSat: Long,
+  val id: String? = null,
+  val completion: CompletedRefresh? = null,
+) {
+  /** Settled receipts cannot go back into the pending selection as their old inputs age. */
+  fun settledObservation() = completion?.let {
+    RefreshObservation(complete = true, confirmed = outpoints.size, confirmedSat = it.amountSat,
+      completedAtUnix = it.completedAtUnix)
+  }
+}
+
+/** The time records confirmation of the last consuming round, when known. */
+@Serializable data class CompletedRefresh(val id: String, val amountSat: Long, val completedAtUnix: Long?)
+
+@Serializable internal data class RefreshLedger(
+  val current: RefreshReceipt? = null,
+  val completed: List<CompletedRefresh> = emptyList(),
+) {
+  /** Persist completion and move it into history in the same journal write. */
+  fun reconcile(observation: RefreshObservation?, observedAtUnix: Long): RefreshLedger {
+    val receipt = current ?: return this
+    if (receipt.completion != null || observation?.complete != true) return this
+    val completion = CompletedRefresh(receipt.id ?: "legacy",
+      observation.confirmedSat.takeIf { it > 0 } ?: receipt.amountSat,
+      observation.completedAtUnix?.takeIf { it > 0 } ?: observedAtUnix.takeIf { receipt.id != null })
+    return copy(current = receipt.copy(completion = completion), completed = completed + completion)
+  }
+}
+
+private object RefreshLedgerSerializer : JsonTransformingSerializer<RefreshLedger>(RefreshLedger.serializer()) {
+  override fun transformDeserialize(element: JsonElement): JsonElement = when {
+    element == JsonNull -> JsonObject(emptyMap())
+    element is JsonObject && ("outpoints" in element || "amountSat" in element) -> JsonObject(mapOf("current" to element))
+    else -> element
+  }
+}
 
 /** An explicit retry may only preview outputs the wallet classifies as available. */
 internal fun RefreshObservation.retrySelection(receipt: RefreshReceipt): List<String>? {
@@ -14,7 +54,8 @@ internal fun RefreshObservation.retrySelection(receipt: RefreshReceipt): List<St
   return remaining.takeIf { retryAllowed && it.isNotEmpty() && it.all(receipt.outpoints::contains) }
 }
 
-internal fun refreshJournal(directory: File) = FundJournal(File(directory, "refresh.json"), RefreshReceipt.serializer().nullable, null)
+internal fun refreshJournal(directory: File) =
+  FundJournal(File(directory, "refresh.json"), RefreshLedgerSerializer, RefreshLedger())
 
 internal val RefreshObservation?.label: String get() = when {
   this == null -> "Checking status"

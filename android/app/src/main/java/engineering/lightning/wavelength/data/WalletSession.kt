@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.time.Instant
 
 /** One daemon with serialized ownership when moving between isolated wallets. */
 class WalletSession(private val context: Context) {
@@ -327,11 +328,7 @@ class WalletSession(private val context: Context) {
         mutable.update { it.copy(recoverableSat = recoverable) }
       }
       launch {
-        val saved = runCatching { refreshJournal(directory(state.value.network)).read() }.getOrElse { return@launch }
-        val observed = saved?.let { receipt -> activityRead { client.observeRefresh(receipt.outpoints) } }
-        if (activityIsCurrent(pager)) mutable.update { wallet ->
-          wallet.copy(refreshAmountSat = saved?.amountSat, refreshStatus = observed.label)
-        }
+        activityRead { reconcileRefresh(state.value.network) }
       }
       balance.join()
     }
@@ -605,6 +602,45 @@ class WalletSession(private val context: Context) {
 
   internal fun fundsDirectory(network: WalletNetwork) = directory(network)
 
+  /** The screen and periodic observer use the same read lock and journal. */
+  internal suspend fun inspectRefresh(network: WalletNetwork): Pair<RefreshReceipt?, RefreshObservation?> =
+    inspect { reconcileRefresh(network, foregroundOnly = false) }
+
+  private suspend fun reconcileRefresh(
+    network: WalletNetwork, foregroundOnly: Boolean = true,
+  ): Pair<RefreshReceipt?, RefreshObservation?> {
+    val pager = history
+    val epoch = generation
+    // With authentication off, the open screen may still check its receipt
+    // during a brief background transition, as other inspect calls can.
+    fun requireOwner() = check(epoch == generation && history === pager && state.value.network == network &&
+      state.value.phase == WalletPhase.OPEN && (!foregroundOnly || foreground)) { "Wallet changed." }
+    requireOwner()
+    val journal = refreshJournal(directory(network))
+    val saved = journal.read()
+    val observed = try {
+      saved.current?.let { receipt -> receipt.settledObservation() ?: client.observeRefresh(receipt.outpoints) }
+    } catch (error: CancellationException) {
+      throw error
+    } catch (error: Exception) {
+      requireOwner()
+      publishRefresh(saved, null)
+      throw error
+    }
+    requireOwner()
+    val updated = saved.reconcile(observed, Instant.now().epochSecond)
+    if (updated != saved) journal.write(updated)
+    publishRefresh(updated, observed)
+    return updated.current to observed
+  }
+
+  private fun publishRefresh(ledger: RefreshLedger, observation: RefreshObservation?) {
+    val pinned = ledger.current?.takeIf { it.completion == null }
+    mutable.update {
+      it.copy(refreshAmountSat = pinned?.amountSat, refreshStatus = observation.label, completedRefreshes = ledger.completed)
+    }
+  }
+
   /** Serialize one reviewed action against lifecycle changes and other sends. */
   internal suspend fun <T> fundsAction(network: WalletNetwork, action: suspend (WalletClient, () -> Unit) -> T): T {
     val epoch = generation
@@ -666,6 +702,7 @@ data class WalletUiState(
   val recoverableSat: Long = 0,
   val refreshAmountSat: Long? = null,
   val refreshStatus: String = "",
+  val completedRefreshes: List<CompletedRefresh> = emptyList(),
   val history: ActivityHistoryState = ActivityHistoryState(),
   val error: String? = null,
   val notificationTarget: String? = null,
