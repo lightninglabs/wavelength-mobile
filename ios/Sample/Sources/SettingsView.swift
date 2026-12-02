@@ -10,16 +10,19 @@ struct SettingsView: View {
             WalletDivider()
             NavigationLink(destination: SecuritySettingsView()) { settingsRow("Security", "lock") }
             WalletDivider()
-            NavigationLink(destination: CreditSettingsView()) { settingsRow("Credit", "circle.grid.2x2") }
-            WalletDivider()
-            NavigationLink(destination: UnilateralExitView()) { settingsRow("Unilateral exit", "arrow.up.right.square") }
-                .accessibilityIdentifier("settings.exit")
+            NavigationLink(destination: CurrencySettingsView()) { settingsRow("Currency", "arrow.left.arrow.right") }
+                .accessibilityIdentifier("settings.currency")
             WalletDivider()
             NavigationLink(destination: RefreshWalletView()) { settingsRow("Refresh", "arrow.triangle.2.circlepath") }
                 .accessibilityIdentifier("settings.refresh")
             WalletDivider()
+            NavigationLink(destination: UnilateralExitView()) { settingsRow("Unilateral exit", "arrow.up.right.square") }
+                .accessibilityIdentifier("settings.exit")
+            WalletDivider()
             NavigationLink(destination: RecoveryOptionsView()) { settingsRow("Recovery", "key") }
                 .accessibilityIdentifier("settings.recovery")
+            WalletDivider()
+            NavigationLink(destination: CreditSettingsView()) { settingsRow("Credit", "circle.grid.2x2") }
             WalletDivider()
             NavigationLink(destination: DiagnosticsView()) { settingsRow("Diagnostics", "waveform.path") }
                 .accessibilityIdentifier("settings.diagnostics")
@@ -34,9 +37,6 @@ struct SettingsView: View {
                 }.pickerStyle(.menu).labelsHidden()
                     .tint(WalletTheme.secondary)
             }
-            WalletDivider()
-            NavigationLink(destination: CurrencySettingsView()) { settingsRow("Currency", "arrow.left.arrow.right") }
-                .accessibilityIdentifier("settings.currency")
             WalletDivider()
             NavigationLink(destination: ConnectionSettingsView()) { settingsRow("Connection", "network") }
             NetworkSelectionButton()
