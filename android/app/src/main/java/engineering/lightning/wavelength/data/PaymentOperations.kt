@@ -119,6 +119,7 @@ data class PaymentUiState(
   val busy: Boolean = false,
   val blocked: Boolean = false,
   val quote: PrepareSendResult? = null,
+  val quotedFiat: FiatRequestAmount? = null,
   val balanceSweep: Boolean = false,
   val result: Entry? = null,
   val request: String = "",
@@ -141,7 +142,7 @@ class PaymentOperations(
   val state = mutable.asStateFlow()
 
   fun clearPresentation() {
-    if (!mutable.value.busy) mutable.update { it.copy(quote = null, result = null, request = "", error = if (it.blocked) it.error else null) }
+    if (!mutable.value.busy) mutable.update { it.copy(quote = null, quotedFiat = null, result = null, request = "", error = if (it.blocked) it.error else null) }
   }
 
   /** Maximum quotes are bound to the exact draft and displayed before review. */
@@ -157,17 +158,22 @@ class PaymentOperations(
 
   fun reviewMaximum(quote: PrepareSendResult) {
     if (!allowed() || state.value.busy || state.value.pending != null || state.value.blocked) return
-    mutable.update { it.copy(quote = quote, balanceSweep = quote.rail == "onchain", error = null) }
+    mutable.update { it.copy(quote = quote, quotedFiat = null, balanceSweep = quote.rail == "onchain", error = null) }
   }
 
-  fun prepare(rawInvoice: String, note: String, amountSat: Long = 0, maximum: Boolean = false, maxFeeSat: Long = 0) = launch {
+  fun prepare(rawInvoice: String, note: String, amountSat: Long = 0, maximum: Boolean = false,
+    maxFeeSat: Long = 0, fiatAmount: FiatRequestAmount? = null) = launch {
     val dest = SendDestination.parse(rawInvoice)
     if (dest.lightning) require(network.acceptsInvoice(dest.value)) { "Use a ${network.title} Lightning invoice." }
     require(!maximum || (amountSat == 0L && dest.requestedSat == null)) { "Use the requested amount." }
     val requested = dest.requestedSat ?: amountSat
     require(requested in 0..MAX_SAT && maxFeeSat in 0..MAX_SAT && (dest.lightning || maximum || requested > 0)) { "Enter an amount in sats." }
+    require(fiatAmount == null || (dest.lightning && dest.requestedSat == null && !maximum && requested > 0)) {
+      "Fiat entry requires an amountless Lightning invoice."
+    }
     val quote = gateway.prepare(SendTerms(dest, requested, maximum, maxFeeSat, note.trim()))
-    mutable.update { it.copy(quote = quote, balanceSweep = maximum && !dest.lightning, result = null, error = null) }
+    require(fiatAmount == null || quote.amountSat == requested) { "The payment amount changed. Review it again." }
+    mutable.update { it.copy(quote = quote, quotedFiat = fiatAmount, balanceSweep = maximum && !dest.lightning, result = null, error = null) }
   }
 
   fun send() = launch {

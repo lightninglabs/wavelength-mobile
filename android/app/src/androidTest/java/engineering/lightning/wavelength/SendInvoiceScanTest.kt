@@ -32,7 +32,7 @@ class SendInvoiceScanTest {
         Column { SendDraft(invoice, note, WalletNetwork.SIGNET, androidx.compose.runtime.remember { SendAmounts() }, { value, _ ->
           require(!value.endsWith("typed"))
           engineering.lightning.wavewalletdk.client.InvoiceDetails(amountSat = 125)
-        }, { error("Unexpected maximum") }) { _, _, _ -> reviews++ } }
+        }, { error("Unexpected maximum") }) { _, _, _, _ -> reviews++ } }
       }
     }
   }

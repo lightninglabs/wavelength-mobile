@@ -166,6 +166,10 @@ private fun kotlinx.coroutines.CoroutineScope.launchRefresh(session: WalletSessi
       val quote = payment.quote
       if (payment.balanceSweep && !quote.feeKnown) Text("Balance debit")
       Amount(if (payment.balanceSweep && quote.feeKnown) quote.amountSat - quote.expectedFeeSat else quote.amountSat)
+      payment.quotedFiat?.let {
+        Text("≈ ${it.formatted()} when quoted", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        YadioRateCredit()
+      }
       Text(quote.invoiceDescription.ifEmpty { quote.destinationSummary }, color = MaterialTheme.colorScheme.onSurfaceVariant)
       HorizontalDivider()
       ReceiptRow("Fee", if (quote.feeKnown) sats(quote.expectedFeeSat) else "Unavailable")
@@ -184,9 +188,10 @@ private fun kotlinx.coroutines.CoroutineScope.launchRefresh(session: WalletSessi
       TextButton({ session.payments.clearPresentation() }, enabled = !payment.busy) { Text("Edit") }
     }
     payment.busy -> StatusLine("Preparing payment", true)
-    else -> SendDraft(invoice, note, wallet.network, amounts, session.client::decodeInvoice, session.payments::maximumQuote) { amount, fee, quote ->
+    else -> SendDraft(invoice, note, wallet.network, amounts, session.client::decodeInvoice,
+      session.payments::maximumQuote, preferences = wallet.receivePreferences) { amount, fee, quote, fiat ->
       if (quote != null) session.payments.reviewMaximum(quote)
-      else session.payments.prepare(invoice.text.toString(), note.text.toString(), amount, maxFeeSat = fee)
+      else session.payments.prepare(invoice.text.toString(), note.text.toString(), amount, maxFeeSat = fee, fiatAmount = fiat)
     }
   }
   payment.error?.let { PaymentError(it) }
@@ -196,15 +201,25 @@ internal class SendAmounts {
   val amount = TextFieldState()
   val fee = TextFieldState()
   var maximum by mutableStateOf(false)
+  var currencyOverride by mutableStateOf<ReceiveCurrency?>(null)
+  private val fiatDrafts = mutableMapOf<ReceiveCurrency, TextFieldState>()
+
+  /** Preserve independently typed amounts when switching currencies or editing a quote. */
+  fun inputFor(currency: ReceiveCurrency): TextFieldState =
+    if (currency == ReceiveCurrency.SATS) amount else fiatDrafts.getOrPut(currency) { TextFieldState() }
 }
 
 @Composable internal fun SendDraft(
   invoice: TextFieldState, note: TextFieldState, network: WalletNetwork, amounts: SendAmounts,
   decode: suspend (String, String) -> InvoiceDetails,
   calculateMaximum: suspend (SendTerms) -> PrepareSendResult,
-  onReview: (Long, Long, PrepareSendResult?) -> Unit,
+  preferences: ReceivePreferences = ReceivePreferences(),
+  loadRates: suspend (ReceiveCurrency) -> YadioRateTable? = ::loadFiatRates,
+  onReview: (Long, Long, PrepareSendResult?, FiatRequestAmount?) -> Unit,
 ) {
   val clipboard = LocalClipboardManager.current
+  val scope = rememberCoroutineScope()
+  var refreshingQuote by remember { mutableStateOf(false) }
   val raw = invoice.text.toString().trim()
   val parsed = remember(raw) { runCatching { SendDestination.parse(raw) } }
   val dest = parsed.getOrNull()
@@ -233,11 +248,31 @@ internal class SendAmounts {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(Icons.Outlined.Bolt, null)
         Text(decoded.description.ifBlank { "Lightning payment" }, Modifier.weight(1f), maxLines = 2)
-        TextButton({ invoice.edit { replace(0, length, "") } }) { Text("Change") }
+        TextButton({ invoice.edit { replace(0, length, "") } }, enabled = !refreshingQuote) { Text("Change") }
       }
     }
   }
   val fixed = decoded?.amountSat ?: dest?.requestedSat
+  val canChooseCurrency = decoded != null && fixed == null && preferences.provider == RateProvider.YADIO
+  val currency = if (canChooseCurrency) amounts.currencyOverride ?: preferences.effectiveCurrency else ReceiveCurrency.SATS
+  val usesFiat = currency != ReceiveCurrency.SATS && !amounts.maximum
+  val field = amounts.inputFor(currency)
+  val fiatInput = field.text.toString()
+  val original = if (usesFiat) currency.parse(fiatInput, Locale.getDefault()) else null
+  var rates by remember(raw) { mutableStateOf<YadioRateTable?>(null) }
+  var loadingRates by remember(raw) { mutableStateOf(false) }
+  var rateRetry by remember(raw) { mutableIntStateOf(0) }
+  var reviewUpdatedRate by remember(currency, fiatInput) { mutableStateOf(false) }
+  LaunchedEffect(usesFiat, rateRetry, raw) {
+    if (usesFiat) {
+      loadingRates = true
+      rates = loadRates(currency)
+      loadingRates = false
+    } else {
+      loadingRates = false
+    }
+  }
+  val entered = if (usesFiat) original?.let { rates?.satoshis(it) } else wholeSats(amounts.amount.text.toString())
   val ready = dest != null && (!dest.lightning || decoded != null)
   val maxFee = if (dest?.lightning != true || amounts.fee.text.isEmpty() || amounts.fee.text.toString() == "0") 0L else wholeSats(amounts.fee.text.toString())
   val terms = if (ready && amounts.maximum && fixed == null && maxFee != null)
@@ -256,8 +291,28 @@ internal class SendAmounts {
   if (fixed != null) Amount(fixed)
   else if (dest?.lightning != true || decoded != null) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-      if (!amounts.maximum) AmountInput(amounts.amount)
-      else {
+      if (!amounts.maximum) {
+        AmountInput(field, currency = currency, enabled = !refreshingQuote, onCurrencySelected = if (canChooseCurrency) {
+          { amounts.currencyOverride = it }
+        } else null)
+        if (usesFiat) when {
+          loadingRates || refreshingQuote -> StatusLine("Loading exchange rate", true)
+          entered != null -> {
+            Text("≈ ${sats(entered)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            YadioRateCredit()
+            if (reviewUpdatedRate) Text("Rate updated. Review the amount.", style = MaterialTheme.typography.bodySmall)
+          }
+          rates?.price(currency) == null -> {
+            Text("Exchange rate unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row {
+              TextButton({ rateRetry++ }) { Text("Retry") }
+              TextButton({ amounts.currencyOverride = ReceiveCurrency.SATS }) { Text("Use sats") }
+            }
+          }
+          fiatInput.isNotEmpty() -> Text("Enter a valid amount worth at least 1 sat.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      } else {
         val quote = maximumQuote
         when {
           quote != null -> {
@@ -269,7 +324,7 @@ internal class SendAmounts {
           else -> Text("Add a destination and valid fee to calculate the amount.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
-      WalletToggle("Use available balance", amounts.maximum, true) { amounts.maximum = it }
+      WalletToggle("Use available balance", amounts.maximum, !refreshingQuote) { amounts.maximum = it }
     }
   }
   DetailSection("Options") {
@@ -277,9 +332,36 @@ internal class SendAmounts {
     if (dest?.lightning == true) WalletField("Maximum fee (sats)", amounts.fee, placeholder = "Automatic",
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
   }
-  val entered = wholeSats(amounts.amount.text.toString())
-  WalletButton("Review", ready && maxFee != null && (fixed != null || if (amounts.maximum) maximumQuote != null else entered != null)) {
-    onReview(if (fixed != null || amounts.maximum) 0 else entered!!, maxFee!!, maximumQuote)
+  val amountReady = fixed != null || if (amounts.maximum) maximumQuote != null
+    else entered != null && (!usesFiat || !loadingRates)
+  WalletButton("Review", ready && maxFee != null && amountReady && !refreshingQuote) {
+    if (original != null && rates?.freshAt(System.currentTimeMillis()) != true) {
+      val reviewedNote = note.text.toString()
+      val reviewedFee = amounts.fee.text.toString()
+      val reviewedCurrency = amounts.currencyOverride
+      refreshingQuote = true
+      scope.launch {
+        try {
+          val updated = loadRates(original.currency)
+          rates = updated
+          val refreshed = updated?.satoshis(original) ?: return@launch
+          // Keep Review tied to the draft the user saw before the rate check.
+          if (invoice.text.toString().trim() != raw || field.text.toString() != fiatInput ||
+            amounts.maximum || amounts.currencyOverride != reviewedCurrency ||
+            note.text.toString() != reviewedNote || amounts.fee.text.toString() != reviewedFee
+          ) return@launch
+          if (refreshed == entered) {
+            onReview(refreshed, maxFee!!, null, original)
+          } else {
+            reviewUpdatedRate = true
+          }
+        } finally {
+          refreshingQuote = false
+        }
+      }
+    } else {
+      onReview(if (fixed != null || amounts.maximum) 0 else entered!!, maxFee!!, maximumQuote, original)
+    }
   }
 }
 
@@ -319,7 +401,7 @@ internal class SendAmounts {
 }
 
 /** Loads a reference rate independently of the wallet or a payment request. */
-private suspend fun loadReceiveRates(currency: ReceiveCurrency): YadioRateTable? = try {
+private suspend fun loadFiatRates(currency: ReceiveCurrency): YadioRateTable? = try {
   YadioRates.table(currency)
 } catch (error: CancellationException) {
   throw error
@@ -334,7 +416,7 @@ private suspend fun loadReceiveRates(currency: ReceiveCurrency): YadioRateTable?
   deposit: () -> Unit,
   preferences: ReceivePreferences = ReceivePreferences(),
   savedFiat: (String) -> FiatRequestAmount? = { null },
-  loadRates: suspend (ReceiveCurrency) -> YadioRateTable? = ::loadReceiveRates,
+  loadRates: suspend (ReceiveCurrency) -> YadioRateTable? = ::loadFiatRates,
 ) {
   val drafts = remember { mutableMapOf<ReceiveCurrency, TextFieldState>() }
   var selectedCurrency by remember(preferences) { mutableStateOf(preferences.effectiveCurrency) }

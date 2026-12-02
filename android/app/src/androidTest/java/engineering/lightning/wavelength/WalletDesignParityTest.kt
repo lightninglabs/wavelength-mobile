@@ -67,7 +67,7 @@ class WalletDesignParityTest {
     compose.setContent {
       Page("Send") {
         SendDraft(remember { TextFieldState("tb1fixture") }, remember { TextFieldState() }, WalletNetwork.SIGNET,
-          remember { SendAmounts() }, { _, _ -> error("Expected on-chain destination") }, { quote }) { _, _, result -> reviewed = result }
+          remember { SendAmounts() }, { _, _ -> error("Expected on-chain destination") }, { quote }) { _, _, result, _ -> reviewed = result }
       }
     }
     compose.onNodeWithContentDescription("Amount (sats)").performTextInput("3000")
@@ -160,6 +160,26 @@ class WalletDesignParityTest {
     compose.onNodeWithText("≈ ${sats(31_250)}").assertIsDisplayed()
     compose.onNodeWithText("Create request").performClick()
     assertEquals(31_250L to FiatRequestAmount(ReceiveCurrency.USD, "25"), submitted)
+  }
+
+
+  @Test fun amountlessInvoiceCanBeReviewedAsFiat() {
+    var reviewed: Pair<Long, FiatRequestAmount?>? = null
+    val now = System.currentTimeMillis()
+    compose.setContent {
+      Page("Send") {
+        SendDraft(remember { TextFieldState("lntbs1example") }, remember { TextFieldState() },
+          WalletNetwork.SIGNET, remember { SendAmounts() }, { _, _ -> InvoiceDetails() },
+          { error("Unexpected maximum") }, preferences = ReceivePreferences(ReceiveCurrency.USD),
+          loadRates = { YadioRateTable.decode("""{"base":"BTC","timestamp":$now,"BTC":{"USD":100000}}""") }
+        ) { amount, _, _, fiat -> reviewed = amount to fiat }
+      }
+    }
+    compose.onNodeWithContentDescription("Currency, USD").assertExists()
+    compose.onNodeWithContentDescription("Amount (USD)").performTextInput("25")
+    compose.onNodeWithText("≈ ${sats(25_000)}").assertExists()
+    compose.onNodeWithText("Review").performScrollTo().performClick()
+    assertEquals(25_000L to FiatRequestAmount(ReceiveCurrency.USD, "25"), reviewed)
   }
 
 }
