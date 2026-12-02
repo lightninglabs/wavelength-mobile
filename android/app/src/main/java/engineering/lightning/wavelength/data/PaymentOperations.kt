@@ -28,6 +28,7 @@ data class PendingPayment(
   val recipientSat: Long? = null,
   val checks: Int = 0,
   val exactIntentOnly: Boolean = false,
+  val fiatAmount: FiatRequestAmount? = null,
 ) {
   fun matches(entry: Entry): Boolean {
     if (entry.id in existingIds || entry.creditTopup || kotlin.math.abs(entry.amountSat) != amountSat) return false
@@ -132,6 +133,7 @@ class PaymentOperations(
   private val onEntry: (Entry) -> Unit,
   private val network: WalletNetwork = WalletNetwork.SIGNET,
   private val receiptConsentEpoch: () -> String? = { null },
+  private val saveReceiveFiat: (Entry, FiatRequestAmount) -> Unit = { _, _ -> },
   private val enroll: (PendingPayment, ReceiveResult) -> Unit = { _, _ -> },
 ) {
   private val mutable = MutableStateFlow(try { journal.read().let { PaymentUiState(pending = it.pending, unresolved = it.unresolved) } }
@@ -192,10 +194,10 @@ class PaymentOperations(
     }
   }
 
-  fun receive(amount: Long, note: String) = launch {
+  fun receive(amount: Long, note: String, fiatAmount: FiatRequestAmount? = null) = launch {
     require(amount > 0) { "Enter an amount in sats." }
     val pending = PendingPayment("receive", amount, note.trim(), Instant.now().epochSecond, emptyList(),
-      requestId = java.util.UUID.randomUUID().toString(), receiptConsentEpoch = receiptConsentEpoch())
+      requestId = java.util.UUID.randomUUID().toString(), receiptConsentEpoch = receiptConsentEpoch(), fiatAmount = fiatAmount)
     persist(pending)
     finishReceive(pending, gateway.receive(amount, pending.note, pending.requestId))
   }
@@ -211,6 +213,8 @@ class PaymentOperations(
     } catch (_: Exception) {
       "Invoice ready. Payment notification enrollment failed."
     }
+    // A display-only label cannot block an invoice that already exists.
+    pending.fiatAmount?.let { runCatching { saveReceiveFiat(result.entry, it) } }
     onEntry(result.entry)
     persist(null)
     mutable.update { it.copy(result = result.entry, request = result.invoice, error = warning) }

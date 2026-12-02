@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import engineering.lightning.wavewalletdk.client.WalletConfig
 import java.net.URI
+import kotlinx.serialization.json.Json
 
 /** Wallet directories, credentials and operation journals share this namespace. */
 enum class WalletNetwork(val wire: String, val title: String, val invoiceHrp: String,
@@ -68,6 +69,24 @@ class WalletPreferences(context: Context) {
   val selectedNetwork get() = WalletNetwork.fromWire(preferences.getString("network", null))
   val appearance get() = runCatching { WalletAppearance.valueOf(preferences.getString("appearance", "SYSTEM")!!) }.getOrDefault(WalletAppearance.SYSTEM)
   val authentication get() = preferences.getBoolean("authentication", secureDevice)
+  val receivePreferences get() = ReceivePreferences(
+    ReceiveCurrency.entries.firstOrNull { it.code == preferences.getString("receive-currency", null) } ?: ReceiveCurrency.SATS,
+    RateProvider.entries.firstOrNull { it.name == preferences.getString("rate-provider", null) } ?: RateProvider.YADIO,
+  )
+
+  fun receiveCurrency(value: ReceiveCurrency) {
+    check(preferences.edit().putString("receive-currency", value.code).commit()) { "Could not save currency." }
+  }
+
+  fun rateProvider(value: RateProvider) {
+    check(preferences.edit().putString("rate-provider", value.name).commit()) { "Could not save rate provider." }
+  }
+
+  fun legacyReceiveFiat(network: WalletNetwork, id: String): FiatRequestAmount? =
+    preferences.getString("${network.wire}.receive-fiat.$id", null)?.let {
+      runCatching { Json.decodeFromString<FiatRequestAmount>(it) }.getOrNull()
+    }
+
   fun network(network: WalletNetwork): NetworkSettings {
     fun text(key: String) = preferences.getString("${network.wire}.$key", "").orEmpty()
     return NetworkSettings(EndpointOverrides(text("operator"), text("swap"), text("esplora")),

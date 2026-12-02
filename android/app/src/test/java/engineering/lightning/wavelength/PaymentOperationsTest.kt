@@ -90,8 +90,9 @@ class PaymentOperationsTest {
   @Test fun timedOutReceiveRecoversExactRequestWithoutAnotherCreate() = runTest {
     val gateway = Gateway(); val journal = Journal()
     val payments = PaymentOperations(backgroundScope, gateway, journal, { true }, {}, receiptConsentEpoch = { "original" })
-    payments.receive(3200, "Android"); runCurrent()
-    assertNotNull(journal.value)
+    val fiat = ReceiveCurrency.USD.parse("3.20", java.util.Locale.US)!!
+    payments.receive(3200, "Android", fiat); runCurrent()
+    assertEquals(fiat, journal.value?.fiatAmount)
     payments.receive(3200, "Android"); runCurrent()
     assertEquals(1, gateway.calls)
     val entry = Entry(id = "receive", kind = "receive", amountSat = 3200, note = "Android", createdAt = "2099-01-01T00:00:00Z",
@@ -104,8 +105,11 @@ class PaymentOperationsTest {
     gateway.found = ReceiveResult(invoice = "lntbs1original", entry = entry)
     gateway.lookupFails = false
     var enrollments = 0
+    var savedFiat: Pair<String, FiatRequestAmount>? = null
     val restarted = PaymentOperations(backgroundScope, gateway, journal, { true }, {},
-      receiptConsentEpoch = { "original" }, enroll = { pending, result ->
+      receiptConsentEpoch = { "original" },
+      saveReceiveFiat = { recovered, amount -> savedFiat = recovered.id to amount },
+      enroll = { pending, result ->
         assertEquals("original", pending.receiptConsentEpoch)
         assertEquals("lntbs1original", result.invoice)
         enrollments++
@@ -118,7 +122,23 @@ class PaymentOperationsTest {
     assertEquals("lntbs1original", restarted.state.value.request)
     assertNull(journal.value)
     assertEquals(1, enrollments)
+    assertEquals(entry.id to fiat, savedFiat)
     assertTrue(restarted.state.value.error.orEmpty().contains("notification"))
+  }
+
+  @Test fun failedFiatLabelWriteStillPublishesTheRecoveredInvoice() = runTest {
+    val gateway = Gateway()
+    val journal = Journal()
+    val operations = PaymentOperations(backgroundScope, gateway, journal, { true }, {},
+      saveReceiveFiat = { _, _ -> throw java.io.IOException("Fiat history is unavailable") })
+    operations.receive(3200, "", FiatRequestAmount(ReceiveCurrency.USD, "3.20"))
+    runCurrent()
+    gateway.found = ReceiveResult(invoice = "lntbs1original", entry = Entry(id = "receive"))
+    gateway.lookupFails = false
+    operations.checkPending()
+    assertEquals("lntbs1original", operations.state.value.request)
+    assertNull(journal.value)
+    assertEquals(1, gateway.calls)
   }
 
   @Test fun recoveredReceiveSkipsEnrollmentAfterConsentChanges() = runTest {

@@ -32,7 +32,8 @@ class WalletSession(private val context: Context) {
   }
   private val mutable = MutableStateFlow(WalletUiState(network = preferences.selectedNetwork,
     settings = preferences.network(preferences.selectedNetwork), appearance = preferences.appearance,
-    authentication = preferences.authentication, captureLevel = preferences.captureLevel))
+    authentication = preferences.authentication, captureLevel = preferences.captureLevel,
+    receivePreferences = preferences.receivePreferences))
   val state = mutable.asStateFlow()
   private var observations: Job? = null
   private var foreground = false
@@ -66,6 +67,7 @@ class WalletSession(private val context: Context) {
       notices.consent(network)?.takeIf { it.identity == state.value.info?.identityPubKey &&
         it.connection == connectionFingerprint() }?.epoch
     },
+    saveReceiveFiat = { entry, amount -> fiatHistory(network).write(entry.id, amount) },
     enroll = { pending, result ->
       notices.admission(network, state.value.info?.identityPubKey.orEmpty(), connectionFingerprint(), pending.amountSat)?.invoke(result)
     })
@@ -192,7 +194,8 @@ class WalletSession(private val context: Context) {
       generation++
       payments = paymentOperations(network, generation)
       mutable.value = WalletUiState(network = network, settings = preferences.network(network),
-        appearance = preferences.appearance, authentication = preferences.authentication, captureLevel = preferences.captureLevel)
+        appearance = preferences.appearance, authentication = preferences.authentication, captureLevel = preferences.captureLevel,
+        receivePreferences = preferences.receivePreferences)
       startCurrent()
       val info = client.getInfo()
       mutable.update { it.copy(info = info, phase = if (info.walletState == WalletState.NONE) WalletPhase.SETUP else WalletPhase.LOCKED) }
@@ -219,6 +222,21 @@ class WalletSession(private val context: Context) {
   fun setAppearance(value: WalletAppearance) = preferenceChange {
     preferences.appearance(value); mutable.update { it.copy(appearance = value) }
   }
+  fun setReceiveCurrency(value: ReceiveCurrency) = preferenceChange {
+    preferences.receiveCurrency(value)
+    mutable.update { it.copy(receivePreferences = preferences.receivePreferences) }
+  }
+  fun setRateProvider(value: RateProvider) = preferenceChange {
+    preferences.rateProvider(value)
+    mutable.update { it.copy(receivePreferences = preferences.receivePreferences) }
+  }
+  private fun fiatHistory(network: WalletNetwork) = FiatRequestHistory(File(directory(network), "fiat-invoices"))
+
+  fun receiveFiatAmount(entryId: String): FiatRequestAmount? {
+    val network = state.value.network
+    return fiatHistory(network).read(entryId) ?: preferences.legacyReceiveFiat(network, entryId)
+  }
+
   fun setAuthentication(value: Boolean) = preferenceChange {
     preferences.authentication(value); mutable.update { it.copy(authentication = value) }
     if (!value && state.value.phase == WalletPhase.LOCKED) open()
@@ -624,6 +642,7 @@ data class WalletUiState(
   val appearance: WalletAppearance = WalletAppearance.SYSTEM,
   val authentication: Boolean = true,
   val captureLevel: CaptureLevel = CaptureLevel.INFO,
+  val receivePreferences: ReceivePreferences = ReceivePreferences(),
   val recoveryWords: List<String>? = null,
   val info: Info? = null,
   val balance: Balance? = null,
