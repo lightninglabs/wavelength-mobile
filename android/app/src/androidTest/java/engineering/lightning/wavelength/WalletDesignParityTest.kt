@@ -42,6 +42,15 @@ class WalletDesignParityTest {
     }
   }
 
+  private fun captureWindow(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("captureWalletScreens") != "1") return
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val directory = File(instrumentation.targetContext.cacheDir, "wallet-design").apply { mkdirs() }
+    File(directory, "$name.png").outputStream().use {
+      instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it)
+    }
+  }
+
   @Test fun exitReviewKeepsFeeAndDestinationBeforeConfirmation() {
     compose.setContent {
       var external by remember { mutableStateOf(false) }
@@ -165,20 +174,30 @@ class WalletDesignParityTest {
 
   @Test fun amountlessInvoiceCanBeReviewedAsFiat() {
     var reviewed: Pair<Long, FiatRequestAmount?>? = null
-    val now = System.currentTimeMillis()
+    var rateLoads = 0
     compose.setContent {
       Page("Send") {
         SendDraft(remember { TextFieldState("lntbs1example") }, remember { TextFieldState() },
           WalletNetwork.SIGNET, remember { SendAmounts() }, { _, _ -> InvoiceDetails() },
-          { error("Unexpected maximum") }, preferences = ReceivePreferences(ReceiveCurrency.USD),
-          loadRates = { YadioRateTable.decode("""{"base":"BTC","timestamp":$now,"BTC":{"USD":100000}}""") }
+          { error("Unexpected maximum") }, loadRates = {
+            val now = System.currentTimeMillis()
+            val timestamp = if (++rateLoads == 1) now - 301_000 else now
+            YadioRateTable.decode("""{"base":"BTC","timestamp":$timestamp,"BTC":{"USD":100000}}""")
+          }
         ) { amount, _, _, fiat -> reviewed = amount to fiat }
       }
     }
+    compose.onNodeWithContentDescription("Currency, sats").performClick()
+    compose.onNodeWithText("USD").assertIsDisplayed()
+    captureWindow("android-send-currency-picker")
+    compose.onNodeWithText("USD").performClick()
     compose.onNodeWithContentDescription("Currency, USD").assertExists()
     compose.onNodeWithContentDescription("Amount (USD)").performTextInput("25")
-    compose.onNodeWithText("≈ ${sats(25_000)}").assertExists()
+    compose.onNodeWithText("≈ ${sats(25_000)}").performScrollTo().assertIsDisplayed()
+    captureWindow("android-usd-send-quote")
     compose.onNodeWithText("Review").performScrollTo().performClick()
+    compose.waitUntil(5_000) { reviewed != null }
+    assertEquals(2, rateLoads)
     assertEquals(25_000L to FiatRequestAmount(ReceiveCurrency.USD, "25"), reviewed)
   }
 
