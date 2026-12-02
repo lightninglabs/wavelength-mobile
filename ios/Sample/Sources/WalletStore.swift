@@ -47,6 +47,7 @@ final class WalletStore: ObservableObject {
     @Published private(set) var unresolvedSweeps: [SweepOperation] = []
     @Published private(set) var refreshOperation: RefreshOperation?
     private var archivedRefreshes: [CompletedRefresh] = []
+    private var checkedUndatedRefreshID: String?
     @Published private(set) var isCheckingRefresh = false
     @Published private(set) var refreshCheckError: String?
     @Published private(set) var exitBatches: [BatchExitOperation] = []
@@ -184,12 +185,8 @@ final class WalletStore: ObservableObject {
 
     /// Combine the archive with the latest receipt, which can still be stored in both after a restart.
     var completedRefreshes: [CompletedRefresh] {
-        var receipts = archivedRefreshes
-        if let latest = refreshOperation?.completedReceipt,
-           !receipts.contains(where: { $0.id == latest.id }) {
-            receipts.append(latest)
-        }
-        return receipts
+        guard let latest = refreshOperation?.completedReceipt else { return archivedRefreshes }
+        return archivedRefreshes.filter { $0.id != latest.id } + [latest]
     }
 
     var pinnedRefresh: RefreshOperation? {
@@ -1428,8 +1425,8 @@ final class WalletStore: ObservableObject {
             throw WalletActionError(message: "Check the existing refresh before starting another.")
         }
         // Save the previous receipt before replacing the current operation.
-        if let receipt = refreshOperation?.completedReceipt,
-           !archivedRefreshes.contains(where: { $0.id == receipt.id }) {
+        if let receipt = refreshOperation?.completedReceipt {
+            archivedRefreshes.removeAll { $0.id == receipt.id }
             archivedRefreshes.append(receipt)
             defaults.set(try? JSONEncoder().encode(archivedRefreshes), forKey: preferenceKey("refreshHistory"))
         }
@@ -1483,10 +1480,12 @@ final class WalletStore: ObservableObject {
     /// Reconcile only the selected refresh. Read failures preserve its evidence
     /// and stay visible instead of disappearing behind optional recovery reads.
     func checkRefreshStatus() async {
-        // A released attempt is final. Later spends or expiry of its old
-        // inputs cannot put that attempt back into a round.
-        guard let operation = refreshOperation, !operation.isResolved, !isCheckingRefresh,
+        guard let operation = refreshOperation, !isCheckingRefresh,
               stateCreatingCallCount == 0 else { return }
+        // A resolved attempt is final. A legacy receipt can only gain a date.
+        let undatedReceipt = operation.completedReceipt.flatMap { $0.completedAt == nil ? $0 : nil }
+        let backfill = undatedReceipt.map { $0.id != checkedUndatedRefreshID } == true
+        guard !operation.isResolved || backfill else { return }
         let checkedGeneration = generation
         let checkedNetwork = network
         isCheckingRefresh = true
@@ -1498,6 +1497,18 @@ final class WalletStore: ObservableObject {
                   refreshOperation?.outpoints == operation.outpoints else { return }
             refreshCheckError = nil
             var updated = operation
+            let completionTime = observation.completedAtUnix.flatMap { seconds in
+                seconds > 0 ? Date(timeIntervalSince1970: TimeInterval(seconds)) : nil
+            }
+            if backfill {
+                checkedUndatedRefreshID = undatedReceipt?.id
+                if observation.complete, let completionTime {
+                    updated.completedAt = completionTime
+                    refreshOperation = updated
+                    persistRefresh()
+                }
+                return
+            }
             updated.confirmedCount = observation.confirmedCount
             updated.confirmedAmountSat = observation.confirmedAmountSat
             updated.remainingOutpoints = observation.remainingOutpoints
@@ -1505,7 +1516,7 @@ final class WalletStore: ObservableObject {
             updated.canRetry = observation.retryAllowed == true
             if observation.complete {
                 updated.id = updated.id ?? UUID().uuidString
-                updated.completedAt = Date()
+                updated.completedAt = completionTime ?? Date()
                 updated.status = "Complete"
             } else if observation.retryAllowed == true {
                 updated.status = (observation.confirmedCount ?? 0) > 0 ? "Partially refreshed" : "Not completed"
@@ -1517,6 +1528,7 @@ final class WalletStore: ObservableObject {
         } catch {
             guard checkedGeneration == generation, checkedNetwork == network,
                   stateCreatingCallCount == 0, refreshOperation?.id == operation.id else { return }
+            if backfill { return }
             if refreshCheckError == nil {
                 DiagnosticJournal.shared.record(network: network.rawValue, label: "Refresh status check failed")
             }
@@ -1569,6 +1581,7 @@ final class WalletStore: ObservableObject {
         backgroundGraceStarted = nil
         isCheckingRefresh = false
         refreshCheckError = nil
+        checkedUndatedRefreshID = nil
         do {
             exitBatches = try BatchExitJournal.load(exitBatchJournalURL())
             exitBatchJournalLoaded = true
