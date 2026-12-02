@@ -137,6 +137,7 @@ import kotlin.math.abs
     val page = Modifier.padding(padding)
     when (screen) {
       WalletScreen.SETTINGS -> { SettingsScreen(session, state, page, navigate, diagnostics = true); return@Scaffold }
+      WalletScreen.CURRENCY -> { CurrencySettingsScreen(session, state.receivePreferences, page); return@Scaffold }
       WalletScreen.NOTIFICATIONS -> { NotificationsScreen(session, state, page); return@Scaffold }
       WalletScreen.RECOVERY -> { RecoveryMenu(session, page, navigate); return@Scaffold }
       WalletScreen.UNILATERAL -> { UnilateralScreen(session, state.network, page); return@Scaffold }
@@ -145,11 +146,12 @@ import kotlin.math.abs
       WalletScreen.REFRESH -> { key(state.network) { RefreshScreen(session, state.network, page, showsRefreshReceipt) }; return@Scaffold }
       WalletScreen.EXIT -> { CooperativeExitScreen(session, state.network, page); return@Scaffold }
       WalletScreen.SECURITY -> { SecurityScreen(session, state, page, authenticate); return@Scaffold }
-      WalletScreen.CREDIT -> { CreditScreen(session, state, page, back); return@Scaffold }
+      WalletScreen.CREDIT -> { CreditScreen(state, page); return@Scaffold }
       WalletScreen.CONNECTION -> { ConnectionScreen(session, state, page); return@Scaffold }
       WalletScreen.ACTIVITY -> {
         val entry = state.activity.firstOrNull { it.id == selected } ?: state.notificationEntry?.takeIf { it.id == selected }
-        entry?.let { ActivityDetails(it, page, state.activity, state.network, state.settings.endpoints.esplora) }
+        entry?.let { ActivityDetails(it, page, state.activity, state.network, state.settings.endpoints.esplora,
+          session.receiveFiatAmount(it.id)) }
         return@Scaffold
       }
       else -> Unit
@@ -174,7 +176,7 @@ import kotlin.math.abs
         Spacer(Modifier.height(24.dp))
       }
       item(key = "wallet.actions") { PaymentActions(session, state) }
-      state.balance?.takeIf { it.creditAvailableSat > 0 }?.let { balance ->
+      state.balance?.takeIf { it.creditAvailableSat > 0 || it.creditReservedSat > 0 }?.let { balance ->
         item(key = "wallet.credit") {
           HorizontalDivider(); Spacer(Modifier.height(16.dp))
           Row(Modifier.fillMaxWidth().clickable { navigate(WalletScreen.CREDIT) }.heightIn(min = 44.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -255,7 +257,7 @@ import kotlin.math.abs
 }
 
 @Composable fun ActivityDetails(entry: Entry, modifier: Modifier = Modifier, entries: List<Entry> = emptyList(),
-  network: WalletNetwork = WalletNetwork.SIGNET, explorer: String = "") {
+  network: WalletNetwork = WalletNetwork.SIGNET, explorer: String = "", fiatAmount: FiatRequestAmount? = null) {
   val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
   Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
     Amount(abs(entry.amountSat)); Text(entry.statusLabel)
@@ -270,6 +272,10 @@ import kotlin.math.abs
         DetailSection("Credit top-up · ${sats(abs(topup.amountSat))}") {
           Text(topup.statusLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+      }
+      if (fiatAmount != null) {
+        SettingsValue("Requested amount", fiatAmount.formatted())
+        YadioRateCredit()
       }
       SettingsValue("Network", entry.rail)
       if (entry.counterparty.isNotBlank()) CopyRow("Destination", entry.counterparty)

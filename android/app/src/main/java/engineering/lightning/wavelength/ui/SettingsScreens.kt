@@ -25,7 +25,7 @@ import androidx.fragment.app.FragmentActivity
 import engineering.lightning.wavelength.BuildConfig
 import engineering.lightning.wavelength.data.*
 
-internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Exit"), REFRESH("Refresh"), RECOVERY("Recovery"), UNILATERAL("Unilateral exit"), SWEEP("Send on-chain funds"), EXPORT("Recovery export"), SETTINGS("Settings"), CONNECTION("Connection"), SECURITY("Security"), NOTIFICATIONS("Notifications"), CREDIT("Credit"), ACTIVITY("Payment"), DIAGNOSTICS("Diagnostics") }
+internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Cooperative exit"), REFRESH("Refresh"), RECOVERY("Recovery"), UNILATERAL("Unilateral exit"), SWEEP("Send on-chain funds"), EXPORT("Recovery export"), SETTINGS("Settings"), CURRENCY("Currency"), CONNECTION("Connection"), SECURITY("Security"), NOTIFICATIONS("Notifications"), CREDIT("Credit"), ACTIVITY("Payment"), DIAGNOSTICS("Diagnostics") }
 
 @Composable internal fun SettingsScreen(session: WalletSession, state: WalletUiState, modifier: Modifier,
   navigate: (WalletScreen) -> Unit, diagnostics: Boolean = false) {
@@ -33,10 +33,11 @@ internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Exit"), RE
   Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp)) {
     SettingsNavigation("Notifications", Icons.Outlined.Notifications) { navigate(WalletScreen.NOTIFICATIONS) }; HorizontalDivider()
     SettingsNavigation("Security", Icons.Outlined.Lock) { navigate(WalletScreen.SECURITY) }; HorizontalDivider()
-    SettingsNavigation("Credit", Icons.Outlined.Toll) { navigate(WalletScreen.CREDIT) }; HorizontalDivider()
-    SettingsNavigation("Exit", Icons.Outlined.ArrowOutward) { navigate(WalletScreen.EXIT) }; HorizontalDivider()
+    SettingsNavigation("Currency", Icons.Outlined.CurrencyExchange) { navigate(WalletScreen.CURRENCY) }; HorizontalDivider()
     SettingsNavigation("Refresh", Icons.Outlined.Refresh) { navigate(WalletScreen.REFRESH) }; HorizontalDivider()
+    SettingsNavigation("Unilateral exit", Icons.Outlined.ArrowOutward) { navigate(WalletScreen.UNILATERAL) }; HorizontalDivider()
     SettingsNavigation("Recovery", Icons.Outlined.Restore) { navigate(WalletScreen.RECOVERY) }; HorizontalDivider()
+    SettingsNavigation("Cooperative exit", Icons.Outlined.ArrowOutward) { navigate(WalletScreen.EXIT) }; HorizontalDivider()
     if (diagnostics) { SettingsNavigation("Diagnostics", Icons.Outlined.MonitorHeart) { navigate(WalletScreen.DIAGNOSTICS) }; HorizontalDivider() }
     SettingsNavigation("Appearance", Icons.Outlined.Contrast, state.appearance.title) { appearance = true }; HorizontalDivider()
     SettingsNavigation("Connection", Icons.Outlined.Language) { navigate(WalletScreen.CONNECTION) }; HorizontalDivider()
@@ -100,23 +101,43 @@ internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Exit"), RE
       Switch(state.authentication, { enabled -> authenticate { session.setAuthentication(enabled) } }, enabled = available)
     }
     HorizontalDivider()
-    SettingsValue("Auto-lock", if (state.authentication) "Immediately" else "Off")
+    var chooseDelay by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+      Text("Auto-lock", Modifier.weight(1f))
+      if (state.authentication) {
+        Box {
+          TextButton({ chooseDelay = true }) { Text(state.autoLockDelay.title) }
+          DropdownMenu(expanded = chooseDelay, onDismissRequest = { chooseDelay = false }) {
+            AutoLockDelay.entries.forEach { delay ->
+              DropdownMenuItem(text = { Text(delay.title) }, onClick = {
+                chooseDelay = false
+                if (delay.seconds > state.autoLockDelay.seconds) {
+                  authenticate { session.setAutoLockDelay(delay) }
+                } else {
+                  session.setAutoLockDelay(delay)
+                }
+              })
+            }
+          }
+        }
+      } else {
+        Text("Off", color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
     Text("Your wallet stays encrypted.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
   }
 }
 
-@Composable internal fun CreditScreen(session: WalletSession, state: WalletUiState, modifier: Modifier, back: () -> Unit) {
-  val credit = rememberTextFieldState(state.settings.credit.use.toString())
-  val topup = rememberTextFieldState(state.settings.credit.topup.toString())
-  val use = credit.text.toString().toLongOrNull(); val add = topup.text.toString().toLongOrNull()
+/** Show available and reserved provider credit without changing the saved limits. */
+@Composable internal fun CreditScreen(state: WalletUiState, modifier: Modifier) {
   Column(modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-    state.balance?.let { Amount(it.creditAvailableSat) } ?: CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-    Text("Provider-held", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    state.balance?.creditReservedSat?.takeIf { it > 0 }?.let { SettingsValue("Reserved", sats(it)) }
-    WalletField("Credit use limit (sats)", credit, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-    WalletField("Top-up limit (sats)", topup, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-    WalletButton("Save", use != null && add != null && use >= 0 && add >= 0) {
-      session.saveCredit(CreditLimits(use!!, add!!)); back()
+    val balance = state.balance
+    if (balance == null) {
+      CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+    } else {
+      Amount(balance.creditAvailableSat)
+      Text("Available provider-held credit", color = MaterialTheme.colorScheme.onSurfaceVariant)
+      if (balance.creditReservedSat > 0) SettingsValue("Reserved", sats(balance.creditReservedSat))
     }
   }
 }

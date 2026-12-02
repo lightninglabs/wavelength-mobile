@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import engineering.lightning.wavewalletdk.client.WalletConfig
 import java.net.URI
+import kotlinx.serialization.json.Json
 
 /** Wallet directories, credentials and operation journals share this namespace. */
 enum class WalletNetwork(val wire: String, val title: String, val invoiceHrp: String,
@@ -18,6 +19,15 @@ enum class WalletNetwork(val wire: String, val title: String, val invoiceHrp: St
 
   fun acceptsInvoice(value: String): Boolean = Regex("^${invoiceHrp}(?:[0-9]+[munp]?)?1", RegexOption.IGNORE_CASE).containsMatchIn(value)
   companion object { fun fromWire(value: String?) = entries.firstOrNull { it.wire == value } ?: SIGNET }
+}
+
+/** Time allowed to return to a previously authenticated wallet after backgrounding. */
+enum class AutoLockDelay(val seconds: Int, val title: String) {
+  IMMEDIATELY(0, "Immediately"), THIRTY_SECONDS(30, "30 seconds"),
+  ONE_MINUTE(60, "1 minute"), FIVE_MINUTES(300, "5 minutes");
+
+  /** At the deadline the wallet requires fresh authentication. */
+  internal fun permitsResume(startedAt: Long, now: Long) = now - startedAt in 0 until seconds * 1_000L
 }
 
 enum class WalletAppearance(val title: String) { SYSTEM("System"), DARK("Signal Dark"), LIGHT("Porcelain Light") }
@@ -68,10 +78,39 @@ class WalletPreferences(context: Context) {
   val selectedNetwork get() = WalletNetwork.fromWire(preferences.getString("network", null))
   val appearance get() = runCatching { WalletAppearance.valueOf(preferences.getString("appearance", "SYSTEM")!!) }.getOrDefault(WalletAppearance.SYSTEM)
   val authentication get() = preferences.getBoolean("authentication", secureDevice)
+  val receivePreferences get() = ReceivePreferences(
+    ReceiveCurrency.entries.firstOrNull { it.code == preferences.getString("receive-currency", null) } ?: ReceiveCurrency.SATS,
+    RateProvider.entries.firstOrNull { it.name == preferences.getString("rate-provider", null) } ?: RateProvider.YADIO,
+  )
+
+  fun receiveCurrency(value: ReceiveCurrency) {
+    check(preferences.edit().putString("receive-currency", value.code).commit()) { "Could not save currency." }
+  }
+
+  fun rateProvider(value: RateProvider) {
+    check(preferences.edit().putString("rate-provider", value.name).commit()) { "Could not save rate provider." }
+  }
+
+  fun legacyReceiveFiat(network: WalletNetwork, id: String): FiatRequestAmount? =
+    preferences.getString("${network.wire}.receive-fiat.$id", null)?.let {
+      runCatching { Json.decodeFromString<FiatRequestAmount>(it) }.getOrNull()
+    }
+
+  val autoLockDelay get() = AutoLockDelay.entries.firstOrNull {
+    it.seconds == preferences.getInt("auto-lock-seconds", 0)
+  } ?: AutoLockDelay.IMMEDIATELY
+
+  fun autoLockDelay(value: AutoLockDelay) {
+    check(preferences.edit().putInt("auto-lock-seconds", value.seconds).commit()) { "Could not save auto-lock delay." }
+  }
+
   fun network(network: WalletNetwork): NetworkSettings {
     fun text(key: String) = preferences.getString("${network.wire}.$key", "").orEmpty()
-    return NetworkSettings(EndpointOverrides(text("operator"), text("swap"), text("esplora")),
-      CreditLimits(preferences.getLong("${network.wire}.credit", 10_000), preferences.getLong("${network.wire}.topup", 10_000)))
+    // Keep saved caps, including zero, before falling back to the standard send limits.
+    val defaults = CreditLimits()
+    val credit = CreditLimits(preferences.getLong("${network.wire}.credit", defaults.use),
+      preferences.getLong("${network.wire}.topup", defaults.topup))
+    return NetworkSettings(EndpointOverrides(text("operator"), text("swap"), text("esplora")), credit)
   }
   fun select(network: WalletNetwork) { check(preferences.edit().putString("network", network.wire).commit()) { "Could not save the selected network." } }
   fun appearance(value: WalletAppearance) { check(preferences.edit().putString("appearance", value.name).commit()) { "Could not save appearance." } }
@@ -80,8 +119,5 @@ class WalletPreferences(context: Context) {
     val valid = value.validated()
     check(preferences.edit().putString("${network.wire}.operator", valid.operator).putString("${network.wire}.swap", valid.swap)
       .putString("${network.wire}.esplora", valid.esplora).commit()) { "Could not save the connection." }
-  }
-  fun credit(network: WalletNetwork, value: CreditLimits) {
-    check(preferences.edit().putLong("${network.wire}.credit", value.use).putLong("${network.wire}.topup", value.topup).commit()) { "Could not save credit limits." }
   }
 }

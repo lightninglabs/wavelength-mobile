@@ -33,6 +33,7 @@ final class WalletStore: ObservableObject {
     @Published var alertMessage: String?
     @Published private(set) var isSessionLocked = false
     @Published private(set) var biometricUnlockEnabled = false
+    @Published private(set) var autoLockDelay: WalletAutoLockDelay = .immediately
     @Published private(set) var pendingDispatch: PendingDispatch?
     @Published private(set) var sweepOperation: SweepOperation?
     @Published private(set) var unresolvedDispatches: [PendingDispatch] = []
@@ -52,6 +53,7 @@ final class WalletStore: ObservableObject {
     private let applicationIsActive: @MainActor () -> Bool
     private let waitForForeground: @MainActor () async throws -> Void
     private var authenticationEpoch = 0
+    private var backgroundGraceStarted: Double?
     @Published private(set) var managedKeyUnavailable = false
     private var backgroundPreparation: Task<Bool, Never>?
     private var backgroundPreparationID: String?
@@ -147,6 +149,7 @@ final class WalletStore: ObservableObject {
         swapServerAddress = ""
         esploraURL = ""
         loadEndpointOverrides()
+        autoLockDelay = WalletAutoLockDelay(rawValue: defaults.integer(forKey: "autoLockDelay")) ?? .immediately
         loadNetworkPreferences()
         #if DEBUG
         if debugRegtest {
@@ -262,6 +265,7 @@ final class WalletStore: ObservableObject {
     /// background. If a state-creating call is still returning, defer teardown
     /// until its outcome can be reconciled instead of cancelling it midway.
     func resumeAfterBackground() async {
+        if applicationIsActive() { restoreBackgroundGrace() }
         if let id = backgroundPreparationID ?? diagnosticWindowID {
             DiagnosticJournal.shared.event(id: id, network: network.rawValue, label: "Foreground requested")
         }
@@ -1001,9 +1005,46 @@ final class WalletStore: ObservableObject {
         // Words are volatile even after acknowledgment. A new setup resumes
         // from the authoritative native state when the app becomes active.
         pendingMnemonic = nil
+        backgroundGraceStarted = nil
         guard biometricUnlockEnabled else { return }
+        if autoLockDelay != .immediately, phase.isWalletAvailable, !isSessionLocked, sessionPassword != nil {
+            backgroundGraceStarted = WalletAutoLockDelay.now()
+        }
         sessionPassword = nil
         isSessionLocked = true
+    }
+
+    /// Keep the background UI locked and consume the in-memory grace once after returning.
+    private func restoreBackgroundGrace() {
+        guard let started = backgroundGraceStarted else { return }
+        backgroundGraceStarted = nil
+        guard biometricUnlockEnabled, autoLockDelay.permitsResume(since: started, now: WalletAutoLockDelay.now()),
+              let secret = try? KeychainStore.read(account: keychainAccount) else { return }
+        sessionPassword = secret
+        isSessionLocked = false
+    }
+
+    /// Reauthenticate before extending the window for skipping the unlock prompt.
+    func setAutoLockDelay(_ value: WalletAutoLockDelay) async {
+        guard value != autoLockDelay, biometricUnlockEnabled, !isSessionLocked,
+              !isWorking, applicationIsActive() else { return }
+        if value.rawValue > autoLockDelay.rawValue {
+            isWorking = true
+            defer { isWorking = false }
+            let epoch = authenticationEpoch
+            do {
+                try await authenticate()
+                try await finishForegroundAuthentication(epoch: epoch)
+            } catch {
+                if (error as? LAError)?.code != .userCancel && (error as? LAError)?.code != .systemCancel {
+                    alertMessage = error.walletMessage
+                }
+                return
+            }
+        }
+        guard biometricUnlockEnabled, !isSessionLocked, applicationIsActive() else { return }
+        defaults.set(value.rawValue, forKey: "autoLockDelay")
+        autoLockDelay = value
     }
 
     private func unlockNativeWallet(secret: Data) async throws -> Info {
@@ -1488,6 +1529,7 @@ final class WalletStore: ObservableObject {
     private func preferenceKey(_ name: String) -> String { "\(network.rawValue).\(name)" }
 
     private func loadNetworkPreferences() {
+        backgroundGraceStarted = nil
         isCheckingRefresh = false
         refreshCheckError = nil
         do {

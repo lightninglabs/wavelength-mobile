@@ -32,8 +32,6 @@ import kotlinx.coroutines.withContext
         if (payment.destination.isNotEmpty()) CopyRow("Destination", payment.destination)
       }
     }
-    SettingsNavigation("Unilateral exit", Icons.Outlined.ArrowOutward) { navigate(WalletScreen.UNILATERAL) }
-    HorizontalDivider()
     SettingsNavigation("Send on-chain funds", Icons.Outlined.Send) { navigate(WalletScreen.SWEEP) }
     HorizontalDivider()
     SettingsNavigation("Export recovery data", Icons.Outlined.Save) { navigate(WalletScreen.EXPORT) }

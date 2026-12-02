@@ -13,8 +13,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import engineering.lightning.wavewalletdk.client.*
-import engineering.lightning.wavelength.data.PaymentUiState
-import engineering.lightning.wavelength.data.WalletNetwork
+import engineering.lightning.wavelength.data.*
 import engineering.lightning.wavelength.ui.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -43,6 +42,15 @@ class WalletDesignParityTest {
     }
   }
 
+  private fun captureWindow(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("captureWalletScreens") != "1") return
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val directory = File(instrumentation.targetContext.cacheDir, "wallet-design").apply { mkdirs() }
+    File(directory, "$name.png").outputStream().use {
+      instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it)
+    }
+  }
+
   @Test fun exitReviewKeepsFeeAndDestinationBeforeConfirmation() {
     compose.setContent {
       var external by remember { mutableStateOf(false) }
@@ -68,7 +76,7 @@ class WalletDesignParityTest {
     compose.setContent {
       Page("Send") {
         SendDraft(remember { TextFieldState("tb1fixture") }, remember { TextFieldState() }, WalletNetwork.SIGNET,
-          remember { SendAmounts() }, { _, _ -> error("Expected on-chain destination") }, { quote }) { _, _, result -> reviewed = result }
+          remember { SendAmounts() }, { _, _ -> error("Expected on-chain destination") }, { quote }) { _, _, result, _ -> reviewed = result }
       }
     }
     compose.onNodeWithContentDescription("Amount (sats)").performTextInput("3000")
@@ -116,7 +124,7 @@ class WalletDesignParityTest {
           val hasKeyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
           SideEffect { keyboardVisible.value = hasKeyboard }
           Column(Modifier.fillMaxWidth().fillMaxHeight(.95f).imePadding()) {
-            ReceiveScreen(PaymentUiState(), emptyList(), { amount, note -> request = amount to note }, {})
+            ReceiveScreen(PaymentUiState(), emptyList(), { amount, note, _ -> request = amount to note }, {})
           }
         }
       }
@@ -130,4 +138,67 @@ class WalletDesignParityTest {
     compose.onNodeWithText("Create request").assertIsDisplayed().performClick()
     assertEquals(1700L to "Parity", request)
   }
+
+  @Test fun expiredFiatQuoteRequiresAnotherTapWhenTheAmountChanges() {
+    var submitted: Pair<Long, FiatRequestAmount?>? = null
+    val now = System.currentTimeMillis()
+    var loads = 0
+    compose.setContent {
+      WalletTheme(dark.value) {
+        Column(Modifier.fillMaxSize().imePadding()) {
+          ReceiveScreen(PaymentUiState(), emptyList(), { amount, _, fiat -> submitted = amount to fiat }, {},
+            preferences = ReceivePreferences(defaultCurrency = ReceiveCurrency.USD),
+            loadRates = {
+              val first = loads++ == 0
+              val timestamp = if (first) now - 301_000 else now
+              val rate = if (first) 100_000 else 80_000
+              YadioRateTable.decode("""{"base":"BTC","timestamp":$timestamp,"BTC":{"USD":$rate,"EUR":80000}}""")
+            })
+        }
+      }
+    }
+    compose.onNodeWithContentDescription("Currency, USD").performClick()
+    compose.onNodeWithText("EUR").performClick()
+    compose.onNodeWithContentDescription("Currency, EUR").performClick()
+    compose.onNodeWithText("USD").performClick()
+    compose.onNodeWithContentDescription("Amount (USD)").performTextInput("25")
+    compose.onNodeWithText("≈ ${sats(25_000)}").assertIsDisplayed()
+    compose.onNodeWithText("Create request").performClick()
+    compose.onNodeWithText("Rate updated. Review the amount.").assertIsDisplayed()
+    assertNull(submitted)
+    compose.onNodeWithText("≈ ${sats(31_250)}").assertIsDisplayed()
+    compose.onNodeWithText("Create request").performClick()
+    assertEquals(31_250L to FiatRequestAmount(ReceiveCurrency.USD, "25"), submitted)
+  }
+
+
+  @Test fun amountlessInvoiceCanBeReviewedAsFiat() {
+    var reviewed: Pair<Long, FiatRequestAmount?>? = null
+    var rateLoads = 0
+    compose.setContent {
+      Page("Send") {
+        SendDraft(remember { TextFieldState("lntbs1example") }, remember { TextFieldState() },
+          WalletNetwork.SIGNET, remember { SendAmounts() }, { _, _ -> InvoiceDetails() },
+          { error("Unexpected maximum") }, loadRates = {
+            val now = System.currentTimeMillis()
+            val timestamp = if (++rateLoads == 1) now - 301_000 else now
+            YadioRateTable.decode("""{"base":"BTC","timestamp":$timestamp,"BTC":{"USD":100000}}""")
+          }
+        ) { amount, _, _, fiat -> reviewed = amount to fiat }
+      }
+    }
+    compose.onNodeWithContentDescription("Currency, sats").performClick()
+    compose.onNodeWithText("USD").assertIsDisplayed()
+    captureWindow("android-send-currency-picker")
+    compose.onNodeWithText("USD").performClick()
+    compose.onNodeWithContentDescription("Currency, USD").assertExists()
+    compose.onNodeWithContentDescription("Amount (USD)").performTextInput("25")
+    compose.onNodeWithText("≈ ${sats(25_000)}").performScrollTo().assertIsDisplayed()
+    captureWindow("android-usd-send-quote")
+    compose.onNodeWithText("Review").performScrollTo().performClick()
+    compose.waitUntil(5_000) { reviewed != null }
+    assertEquals(2, rateLoads)
+    assertEquals(25_000L to FiatRequestAmount(ReceiveCurrency.USD, "25"), reviewed)
+  }
+
 }
