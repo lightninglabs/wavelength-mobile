@@ -45,8 +45,8 @@ final class WalletStore: ObservableObject {
     @Published private(set) var recoveryInventory: [WalletVTXO] = []
     @Published private(set) var onchainHistory: [OnchainTx] = []
     @Published private(set) var recoveryJobs: [ExitSummaryEntry] = []
-    @Published private(set) var maxCreditSat: UInt64 = 10_000
-    @Published private(set) var maxCreditTopupSat: UInt64 = 10_000
+    private var maxCreditSat = SendCreditDefaults.maxCreditSat
+    private var maxCreditTopupSat = SendCreditDefaults.maxCreditTopupSat
     private var sessionPassword: Data?
     private let authenticate: () async throws -> Void
     private let applicationIsActive: @MainActor () -> Bool
@@ -1103,14 +1103,6 @@ final class WalletStore: ObservableObject {
         }.value
     }
 
-    func saveCreditLimits(use: UInt64, topup: UInt64) {
-        guard !isSessionLocked, applicationIsActive() else { return }
-        maxCreditSat = use
-        maxCreditTopupSat = topup
-        defaults.set(String(use), forKey: preferenceKey("maxCredit"))
-        defaults.set(String(topup), forKey: preferenceKey("maxCreditTopup"))
-    }
-
     func inventory() async throws -> [WalletVTXO] {
         try requireForegroundInteraction()
         return try await client.list(view: .vtxos, limit: 1_000).vtxos?.vtxos ?? []
@@ -1509,8 +1501,11 @@ final class WalletStore: ObservableObject {
         }
         loadBiometricPreference()
         isSessionLocked = biometricUnlockEnabled
-        maxCreditSat = UInt64(defaults.string(forKey: preferenceKey("maxCredit")) ?? "") ?? 10_000
-        maxCreditTopupSat = UInt64(defaults.string(forKey: preferenceKey("maxCreditTopup")) ?? "") ?? 10_000
+        // Preserve previously chosen caps, including a zero limit that disallows credit.
+        maxCreditSat = UInt64(defaults.string(forKey: preferenceKey("maxCredit")) ?? "")
+            ?? SendCreditDefaults.maxCreditSat
+        maxCreditTopupSat = UInt64(defaults.string(forKey: preferenceKey("maxCreditTopup")) ?? "")
+            ?? SendCreditDefaults.maxCreditTopupSat
         pendingDispatch = defaults.data(forKey: preferenceKey("pendingDispatch")).flatMap {
             try? JSONDecoder().decode(PendingDispatch.self, from: $0)
         }

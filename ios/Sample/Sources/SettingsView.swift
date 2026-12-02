@@ -22,8 +22,6 @@ struct SettingsView: View {
             NavigationLink(destination: RecoveryOptionsView()) { settingsRow("Recovery", "key") }
                 .accessibilityIdentifier("settings.recovery")
             WalletDivider()
-            NavigationLink(destination: CreditSettingsView()) { settingsRow("Credit", "circle.grid.2x2") }
-            WalletDivider()
             NavigationLink(destination: DiagnosticsView()) { settingsRow("Diagnostics", "waveform.path") }
                 .accessibilityIdentifier("settings.diagnostics")
             WalletDivider()
@@ -70,32 +68,6 @@ private struct SecuritySettingsView: View {
             Text("Your wallet stays encrypted. Background updates can run while the app is locked.")
                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
         }.navigationTitle("Security").navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-struct CreditSettingsView: View {
-    @EnvironmentObject private var store: WalletStore
-    @Environment(\.presentationMode) private var presentationMode
-    @State private var credit = ""
-    @State private var topup = ""
-    var body: some View {
-        WalletPage {
-            WalletAmount(amount: store.balance?.creditAvailableSat ?? 0)
-            Text("Provider-held").foregroundStyle(WalletTheme.secondary)
-            if let reserved = store.balance?.creditReservedSat, reserved > 0 {
-                HStack { Text("Reserved"); Spacer(); Text(WalletFormatting.sats(reserved)) }
-            }
-            WalletField(title: "Credit use limit (sats)") { TextField("10000", text: $credit).keyboardType(.numberPad) }
-            WalletField(title: "Top-up limit (sats)") { TextField("10000", text: $topup).keyboardType(.numberPad) }
-            Button("Save") {
-                if let use = UInt64(credit), let add = UInt64(topup) {
-                    store.saveCreditLimits(use: use, topup: add)
-                    presentationMode.wrappedValue.dismiss()
-                }
-            }.buttonStyle(WalletButtonStyle()).disabled(UInt64(credit) == nil || UInt64(topup) == nil)
-        }
-        .navigationTitle("Credit").navigationBarTitleDisplayMode(.inline)
-        .onAppear { credit = String(store.maxCreditSat); topup = String(store.maxCreditTopupSat) }
     }
 }
 
