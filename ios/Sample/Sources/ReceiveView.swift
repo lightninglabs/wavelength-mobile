@@ -168,27 +168,10 @@ struct ReceiveView: View {
             if rateProvider == .off {
                 Text("sats").font(.title2).foregroundStyle(WalletTheme.secondary).fixedSize()
             } else {
-                Menu {
-                    Picker("Currency", selection: Binding(get: { currency }, set: {
-                        selectedCurrency = $0
-                        rateChanged = false
-                    })) {
-                        ForEach(ReceiveCurrency.allCases) { option in
-                            Text(option.rawValue).tag(option)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(currency.rawValue)
-                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-                    }
-                    .font(.title3)
-                    .foregroundStyle(WalletTheme.secondary)
-                    .padding(.leading, 8)
-                    .frame(minHeight: 44)
-                    .fixedSize()
-                }
-                .accessibilityLabel("Currency, \(currency.rawValue)")
+                AmountCurrencyMenu(currency: Binding(get: { currency }, set: {
+                    selectedCurrency = $0
+                    rateChanged = false
+                }))
                 .accessibilityIdentifier("receive.currency")
             }
         }

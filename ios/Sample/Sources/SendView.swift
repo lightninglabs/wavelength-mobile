@@ -5,6 +5,16 @@ struct SendView: View {
     @EnvironmentObject private var store: WalletStore
     @Environment(\.presentationMode) private var presentationMode
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
+    @AppStorage("defaultReceiveCurrency") private var defaultCurrency = ReceiveCurrency.sats
+    @AppStorage("exchangeRateProvider") private var rateProvider = ExchangeRateProvider.yadio
+    @State private var selectedCurrency: ReceiveCurrency?
+    @State private var fiatDrafts: [ReceiveCurrency: String] = [:]
+    @State private var rateTable: YadioRateTable?
+    @State private var loadingRate = false
+    @State private var rateRetry = 0
+    @State private var rateChanged = false
+    @State private var quotedFiat: ReceiveFiatAmount?
     @State private var destination = ""
     @State private var amount = ""
     @State private var invoice: InvoiceDetails?
@@ -38,10 +48,28 @@ struct SendView: View {
               !isLoading, store.pendingDispatch == nil, sentResult == nil else { return nil }
         return draft
     }
-    private var enteredAmount: Int64? { SendAmount.satoshis(amount) }
+    private var canChooseCurrency: Bool {
+        isLightning && invoice != nil && invoice?.amountSat == nil && rateProvider == .yadio
+    }
+    private var currency: ReceiveCurrency {
+        canChooseCurrency ? selectedCurrency ?? defaultCurrency : .sats
+    }
+    private var fiatInput: String { fiatDrafts[currency, default: ""] }
+    private var fiatAmount: ReceiveFiatAmount? { currency.fiatAmount(fiatInput, locale: locale) }
+    private var amountInput: Binding<String> {
+        if currency == .sats { return $amount }
+        return Binding(get: { fiatInput }, set: { fiatDrafts[currency] = $0; rateChanged = false })
+    }
+    private var enteredAmount: Int64? {
+        currency == .sats ? SendAmount.satoshis(amount) : fiatAmount.flatMap { rateTable?.satoshis(for: $0) }
+    }
+    private var rateRequest: Int? {
+        currency != .sats && !sweepAll && stage == "input" ? rateRetry : nil
+    }
     private var currentMaximum: PrepareSendResult? { maximumDraft == draft ? maximumQuote : nil }
     private var draft: SendDraft {
-        SendDraft(destination: normalizedDestination, amount: sweepAll ? "" : amount, note: note,
+        let draftAmount = currency == .sats ? amount : enteredAmount.map(String.init) ?? ""
+        return SendDraft(destination: normalizedDestination, amount: sweepAll ? "" : draftAmount, note: note,
                   maxFee: maxFee, sweepAll: sweepAll, network: store.network.rawValue)
     }
     private var resultEntry: Entry? {
@@ -121,6 +149,9 @@ struct SendView: View {
             }
             .task(id: normalizedDestination + ":" + store.network.rawValue) { await inspectInvoice() }
             .task(id: maximumRequest) { await calculateMaximum() }
+            .task(id: rateRequest) {
+                if rateRequest != nil { await loadRates() }
+            }
             .onChange(of: draft) { _ in quote = nil }
             .onChange(of: sweepAll) { enabled in
                 if enabled { amountFocused = false }
@@ -202,14 +233,7 @@ struct SendView: View {
                             }
                         }
                     } else {
-                        Text("Amount").font(.subheadline).foregroundStyle(WalletTheme.secondary)
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            TextField("0", text: $amount).keyboardType(.numberPad)
-                                .font(.system(size: 54, weight: .regular))
-                                .focused($amountFocused)
-                                .accessibilityIdentifier("send.amount")
-                            Text("sats").font(.title2).foregroundStyle(WalletTheme.secondary)
-                        }
+                        amountEditor
                     }
                     Toggle("Use available balance", isOn: $sweepAll)
                         .accessibilityIdentifier("send.useAvailableBalance")
@@ -236,8 +260,72 @@ struct SendView: View {
             .buttonStyle(WalletButtonStyle())
             .disabled(isLoading || !canPrepare || normalizedDestination.isEmpty ||
                       (sweepAll && (calculatingMaximum || currentMaximum == nil)) ||
-                      (requiresAmount && !sweepAll && enteredAmount == nil))
+                      (requiresAmount && !sweepAll && (enteredAmount == nil || (currency != .sats && loadingRate))))
             .accessibilityIdentifier("send.review")
+        }
+    }
+
+    private var amountEditor: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Amount").font(.subheadline).foregroundStyle(WalletTheme.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                TextField("0", text: amountInput)
+                    .keyboardType(currency.fractionDigits == 0 ? .numberPad : .decimalPad)
+                    .font(.system(size: 54, weight: .regular))
+                    .focused($amountFocused)
+                    .accessibilityIdentifier("send.amount")
+                if canChooseCurrency {
+                    AmountCurrencyMenu(currency: Binding(get: { currency }, set: {
+                        selectedCurrency = $0
+                        rateChanged = false
+                    }))
+                    .accessibilityIdentifier("send.currency")
+                } else {
+                    Text("sats").font(.title2).foregroundStyle(WalletTheme.secondary)
+                }
+            }
+            if currency != .sats { rateStatus }
+        }
+    }
+
+    @ViewBuilder private var rateStatus: some View {
+        if loadingRate {
+            ProgressView().controlSize(.small).accessibilityLabel("Loading exchange rate")
+        } else if let enteredAmount {
+            Text("≈ \(WalletFormatting.sats(enteredAmount))")
+                .foregroundStyle(WalletTheme.secondary)
+                .accessibilityIdentifier("send.satQuote")
+            YadioRateCredit()
+            if rateChanged {
+                Text("Rate updated. Review the amount.")
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            }
+        } else if rateTable?.price(for: currency) == nil {
+            Text("Exchange rate unavailable").foregroundStyle(WalletTheme.secondary)
+            HStack(spacing: 16) {
+                Button("Retry") { rateRetry += 1 }
+                Button("Use sats") {
+                    selectedCurrency = .sats
+                    rateChanged = false
+                    amountFocused = true
+                }
+            }.font(.footnote)
+        } else if !fiatInput.isEmpty {
+            Text("Enter a valid amount worth at least 1 sat.")
+                .font(.footnote).foregroundStyle(WalletTheme.secondary)
+        }
+    }
+
+    /// Keep reference-rate lookups separate from payment preparation.
+    private func loadRates() async {
+        loadingRate = true
+        defer { if !Task.isCancelled { loadingRate = false } }
+        do {
+            let table = try await YadioRates.shared.table()
+            try Task.checkCancellation()
+            rateTable = table
+        } catch {
+            if !Task.isCancelled { rateTable = nil }
         }
     }
 
@@ -246,6 +334,11 @@ struct SendView: View {
             Text("Balance debit").font(.subheadline).foregroundStyle(WalletTheme.secondary)
         }
         WalletAmount(amount: displayAmount(prepared))
+        if let quotedFiat {
+            Text("≈ \(quotedFiat.formatted(locale: locale)) when quoted")
+                .foregroundStyle(WalletTheme.secondary)
+            YadioRateCredit()
+        }
         Text(prepared.invoiceDescription?.isEmpty == false ? prepared.invoiceDescription! : prepared.destinationSummary)
             .foregroundStyle(WalletTheme.secondary).lineLimit(2)
         VStack(spacing: 18) {
@@ -306,22 +399,37 @@ struct SendView: View {
         guard !isLoading else { return }
         if sweepAll {
             guard !calculatingMaximum, let currentMaximum else { return }
+            quotedFiat = nil
             quote = currentMaximum
             return
         }
         let request = draft
         let paymentAmount = requiresAmount ? (enteredAmount ?? 0) : 0
+        let fiat = fiatAmount
         guard !requiresAmount || paymentAmount > 0 else { return }
-        amountFocused = false
         isLoading = true
         Task {
             defer { isLoading = false }
+            if let fiat, rateTable?.isFresh(at: Date()) != true {
+                await loadRates()
+                guard let updated = rateTable?.satoshis(for: fiat) else { return }
+                if updated != paymentAmount {
+                    rateChanged = true
+                    return
+                }
+            }
+            guard request == draft else { return }
+            amountFocused = false
             do {
                 let prepared = try await store.prepareSend(destination: request.destination,
                     amountSat: paymentAmount, note: request.note.trimmingCharacters(in: .whitespacesAndNewlines),
                     maxFeeSat: Int64(request.maxFee) ?? 0)
                 // An edited draft must never display or dispatch the old quote.
                 guard request == draft else { return }
+                guard fiat == nil || prepared.amountSat == paymentAmount else {
+                    throw WalletActionError(message: "The payment amount changed. Review it again.")
+                }
+                quotedFiat = fiat
                 quote = prepared
             } catch {
                 errorMessage = SendAmount.prepareError(error.walletMessage,
@@ -365,6 +473,9 @@ struct SendView: View {
     private func inspectInvoice() async {
         invoice = nil
         invoiceError = nil
+        selectedCurrency = nil
+        fiatDrafts = [:]
+        rateChanged = false
         guard isLightning else { return }
         let destination = normalizedDestination
         let network = store.network

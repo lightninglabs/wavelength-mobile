@@ -24,6 +24,37 @@ final class MaxSendUITests: XCTestCase {
         checkAmountSwitch(app, amount: "5678", screenshot: "Lightning Max")
     }
 
+    func testAmountlessInvoiceShowsTheFiatQuote() throws {
+        guard ProcessInfo.processInfo.environment["WAVELENGTH_UI_SIGNET"] == "1" else {
+            throw XCTSkip("Set WAVELENGTH_UI_SIGNET=1 to fetch a live fiat rate")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--send-form-test", "-selectedNetwork", "signet", "-AppleLocale", "en_US",
+                               "-defaultReceiveCurrency", "USD", "-exchangeRateProvider", "Yadio"]
+        app.launch()
+        let destination = app.textFields["send.destination"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 10))
+        destination.tap()
+        destination.typeText(amountlessInvoice)
+        let currency = app.buttons["send.currency"]
+        XCTAssertTrue(currency.waitForExistence(timeout: 10))
+        XCTAssertTrue(currency.label.contains("USD"))
+        let field = app.textFields["send.amount"]
+        field.tap()
+        field.typeText("25.50")
+        let quote = app.staticTexts["send.satQuote"]
+        XCTAssertTrue(quote.waitForExistence(timeout: 15))
+        XCTAssertTrue(quote.label.hasSuffix(" sats"))
+        currency.tap()
+        app.buttons["sats"].tap()
+        XCTAssertFalse(quote.exists)
+        currency.tap()
+        app.buttons["USD"].tap()
+        XCTAssertTrue(quote.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "25.50")
+    }
+
     private func checkAmountSwitch(_ app: XCUIApplication, amount: String, screenshot: String) {
         let field = app.textFields["send.amount"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
