@@ -3,6 +3,22 @@ import WalletKit
 @testable import Wavelength
 
 final class ActivityHistoryTests: XCTestCase {
+    func testCompletedRefreshesSortByCompletionWithoutMovingThePageBoundary() throws {
+        var history = ActivityHistory()
+        let receipts = [
+            CompletedRefresh(id: "legacy", amountSat: 66700, completedAt: nil),
+            CompletedRefresh(id: "older", amountSat: 2000, completedAt: WalletFormatting.parsedDate("2026-11-18T00:00:13Z")),
+            CompletedRefresh(id: "newer", amountSat: 5000, completedAt: WalletFormatting.parsedDate("2026-11-18T00:00:16Z")),
+        ]
+        try history.append(page([row("sent", second: 17), row("received", second: 15)], next: "next"), requested: .first)
+        XCTAssertEqual(history.items(including: receipts).map(\.id), ["sent", "refresh:newer", "received"])
+        XCTAssertEqual(history.next, .older("next"))
+
+        try history.append(page([row("old-payment", second: 12)]), requested: .older("next"))
+        XCTAssertEqual(history.items(including: receipts).map(\.id),
+                       ["sent", "refresh:newer", "received", "refresh:older", "old-payment", "refresh:legacy"])
+    }
+
     func testHistoryCanGrowPastTheLegacySnapshotLimit() throws {
         var history = ActivityHistory()
         var request: ActivityHistory.Page = .first
@@ -64,6 +80,9 @@ final class ActivityHistoryTests: XCTestCase {
         deposit["Progress"] = progress(txid: "", height: 0)
         try history.append(page([deposit, payment]), requested: .first)
         let overlay = try decode(deposit)
+        let receipt = CompletedRefresh(id: "refresh", amountSat: 2000,
+            completedAt: WalletFormatting.parsedDate("2026-11-18T00:00:18Z"))
+        XCTAssertEqual(history.items(including: [receipt]).map(\.id), ["deposit-address", "refresh:refresh", "payment"])
         deposit["CreatedAt"] = "2026-11-18T00:00:17Z"
         history.updateOverlay([try decode(deposit)])
         XCTAssertEqual(history.entries.first?.createdAt, overlay.createdAt)

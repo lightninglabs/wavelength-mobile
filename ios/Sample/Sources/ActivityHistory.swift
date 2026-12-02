@@ -1,12 +1,31 @@
 import Foundation
 import WalletKit
 
+/// A local receipt for a verified manual refresh.
+struct CompletedRefresh: Codable {
+    let id: String
+    let amountSat: Int64
+    let completedAt: Date?
+}
+
 struct ActivityHistory {
     enum Page: Equatable {
         case first, older(String), end
     }
 
     static let pageSize: Int64 = 30
+
+    enum Item: Identifiable {
+        case entry(Entry), refresh(CompletedRefresh)
+
+        var id: String {
+            switch self {
+            case .entry(let entry): return entry.id
+            case .refresh(let refresh): return "refresh:" + refresh.id
+            }
+        }
+    }
+
     private(set) var next: Page = .first
     private(set) var entries: [Entry] = []
     private(set) var visibleEntries: [Entry] = []
@@ -30,6 +49,36 @@ struct ActivityHistory {
             if date != other.date { return date > other.date }
             return entry.id.utf8.lexicographicallyPrecedes(other.entry.id.utf8)
         }
+    }
+
+    /// Local receipts share the loaded Activity range without advancing the SDK cursor.
+    func items(including refreshes: [CompletedRefresh]) -> [Item] {
+        var items: [Item] = []
+        let receipts = refreshes.sorted {
+            let first = $0.completedAt ?? .distantPast
+            let second = $1.completedAt ?? .distantPast
+            return first == second ? $0.id < $1.id : first > second
+        }
+        // Walk the loaded rows once. The boarding overlay stays above dated Activity.
+        var index = 0
+        if let first = visibleEntries.first, first.id == overlay?.id, canonical[first.id] == nil {
+            items.append(.entry(first))
+            index = 1
+        }
+        for receipt in receipts {
+            let date = receipt.completedAt ?? .distantPast
+            guard next == .end || (receipt.completedAt != nil && oldest.map({ $0.date <= date }) == true) else {
+                continue
+            }
+            while index < visibleEntries.count,
+                  receipt.completedAt == nil || (canonical[visibleEntries[index].id]?.date ?? .distantPast) >= date {
+                items.append(.entry(visibleEntries[index]))
+                index += 1
+            }
+            items.append(.refresh(receipt))
+        }
+        items.append(contentsOf: visibleEntries.dropFirst(index).map(Item.entry))
+        return items
     }
 
     /// The server token refers to the raw page, including hidden top-ups.

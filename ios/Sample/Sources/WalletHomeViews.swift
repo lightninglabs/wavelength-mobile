@@ -88,7 +88,7 @@ private struct WalletDashboardView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Activity").font(.title2.weight(.medium)).padding(.bottom, 8)
                     .accessibilityAddTraits(.isHeader)
-                if let refresh = store.refreshOperation {
+                if let refresh = store.pinnedRefresh {
                     Button { showsRefreshActivity = true } label: {
                         HStack(alignment: .top, spacing: 14) {
                             Image(systemName: "arrow.triangle.2.circlepath").frame(width: 24).padding(.top, 3)
@@ -106,7 +106,7 @@ private struct WalletDashboardView: View {
                     WalletDivider()
                 }
 
-                ActivityHistoryRows(showsEmpty: store.refreshOperation == nil)
+                ActivityHistoryRows(showsEmpty: store.pinnedRefresh == nil)
             }
         }
         .background {

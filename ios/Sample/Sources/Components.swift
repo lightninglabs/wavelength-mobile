@@ -160,26 +160,57 @@ struct WalletNavigationRow: View {
 }
 
 struct ActivityRow: View {
-    let entry: Entry
+    private let title: String
+    private let amount: String
+    private let amountColor: Color
+    private let status: String
+    private let pending: Bool
+    private let time: String?
+    private let icon: String
+
+    init(entry: Entry) {
+        title = entry.activityTitle
+        amount = entry.activityAmountText
+        amountColor = entry.activityAmountColor
+        status = entry.displayStatus
+        pending = entry.showsActivityProgress
+        time = WalletFormatting.activityTime(entry.createdAt)
+        icon = entry.kind == "refresh" ? "arrow.triangle.2.circlepath" :
+            entry.kind == "exit" ? "arrow.up.right.square" :
+            entry.isCredit ? "arrow.down.left" : "arrow.up.right"
+    }
+
+    init(refresh: CompletedRefresh) {
+        title = "Refresh"
+        amount = WalletFormatting.sats(refresh.amountSat)
+        amountColor = WalletTheme.foreground
+        status = "Complete"
+        pending = false
+        time = WalletFormatting.activityTime(for: refresh.completedAt) ?? "Date unavailable"
+        icon = "arrow.triangle.2.circlepath"
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            ActivityRailIcon(entry: entry, size: 24)
+            Image(systemName: icon)
+                .font(.system(size: 19.2, weight: .regular))
+                .frame(width: 24, height: 24)
+                .foregroundStyle(WalletTheme.foreground)
+                .accessibilityHidden(true)
                 .padding(.top, 3)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(entry.activityTitle).lineLimit(1)
+                    Text(title).lineLimit(1)
                     Spacer(minLength: 12)
-                    Text(entry.activityAmountText)
+                    Text(amount)
                         .monospacedDigit()
-                        .foregroundStyle(entry.activityAmountColor)
+                        .foregroundStyle(amountColor)
                         .multilineTextAlignment(.trailing)
                 }
                 HStack(alignment: .firstTextBaseline) {
-                    WalletStatus(text: entry.displayStatus,
-                                 pending: entry.showsActivityProgress,
-                                 textStyle: .caption)
+                    WalletStatus(text: status, pending: pending, textStyle: .caption)
                     Spacer(minLength: 12)
-                    if let time = WalletFormatting.activityTime(entry.createdAt) {
+                    if let time {
                         Text(time).font(.caption).monospacedDigit()
                     }
                 }.foregroundStyle(WalletTheme.secondary)
@@ -188,20 +219,6 @@ struct ActivityRow: View {
         .padding(.vertical, 17)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-    }
-}
-
-struct ActivityRailIcon: View {
-    let entry: Entry
-    var size: CGFloat = 24
-    var body: some View {
-        Image(systemName: entry.kind == "refresh" ? "arrow.triangle.2.circlepath" :
-                entry.kind == "exit" ? "arrow.up.right.square" :
-                entry.isCredit ? "arrow.down.left" : "arrow.up.right")
-            .font(.system(size: size * 0.8, weight: .regular))
-            .frame(width: size, height: size)
-            .foregroundStyle(WalletTheme.foreground)
-            .accessibilityHidden(true)
     }
 }
 

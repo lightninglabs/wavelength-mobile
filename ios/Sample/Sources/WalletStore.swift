@@ -15,8 +15,15 @@ struct RefreshOperation: Codable {
     var confirmedAmountSat: Int64? = nil
     var remainingOutpoints: [String]? = nil
     var remainingAmountSat: Int64? = nil
+    var completedAt: Date? = nil
 
     var isResolved: Bool { status == "Complete" || canRetry == true }
+
+    var completedReceipt: CompletedRefresh? {
+        guard status == "Complete" else { return nil }
+        return CompletedRefresh(id: id ?? "legacy", amountSat: confirmedAmountSat ?? amountSat,
+                                completedAt: completedAt)
+    }
 }
 
 @MainActor
@@ -39,6 +46,7 @@ final class WalletStore: ObservableObject {
     @Published private(set) var unresolvedDispatches: [PendingDispatch] = []
     @Published private(set) var unresolvedSweeps: [SweepOperation] = []
     @Published private(set) var refreshOperation: RefreshOperation?
+    private var archivedRefreshes: [CompletedRefresh] = []
     @Published private(set) var isCheckingRefresh = false
     @Published private(set) var refreshCheckError: String?
     @Published private(set) var exitBatches: [BatchExitOperation] = []
@@ -84,6 +92,7 @@ final class WalletStore: ObservableObject {
     private let readUnilateralPlan: ([String], UnilateralExitOptions) async throws -> ExitPlan
     private let submitUnilateralExit: (String, UnilateralExitOptions) async throws -> ExitResult
     private let activityEvidence: () async throws -> [Entry]
+    private let submitRefresh: ([String]) async throws -> RefreshResult
     private let observeRefresh: ([String]) async throws -> RefreshObservation
     private let dataRoot: URL?
     private let defaults: UserDefaults
@@ -109,6 +118,7 @@ final class WalletStore: ObservableObject {
          stopClient: (() async throws -> Void)? = nil,
          submitExitBatch: (([String], String) async throws -> ExitBatchResult)? = nil,
          activityEvidence: (() async throws -> [Entry])? = nil,
+         submitRefresh: (([String]) async throws -> RefreshResult)? = nil,
          observeRefresh: (([String]) async throws -> RefreshObservation)? = nil,
          readUnilateralPlan: (([String], UnilateralExitOptions) async throws -> ExitPlan)? = nil,
          submitUnilateralExit: ((String, UnilateralExitOptions) async throws -> ExitResult)? = nil) {
@@ -131,6 +141,7 @@ final class WalletStore: ObservableObject {
             }
             return entries
         }
+        self.submitRefresh = submitRefresh ?? { try await client.refreshFunds(outpoints: $0, dryRun: false) }
         self.observeRefresh = observeRefresh ?? { try await client.observeRefresh(outpoints: $0) }
         self.dataRoot = dataRoot
         self.authenticate = authenticate
@@ -169,7 +180,22 @@ final class WalletStore: ObservableObject {
 
     var activityLoaded: Bool { history.next != .first }
     var activity: [Entry] { history.entries }
-    var visibleActivity: [Entry] { history.visibleEntries }
+    var visibleActivity: [ActivityHistory.Item] { history.items(including: completedRefreshes) }
+
+    /// Combine the archive with the latest receipt, which can still be stored in both after a restart.
+    var completedRefreshes: [CompletedRefresh] {
+        var receipts = archivedRefreshes
+        if let latest = refreshOperation?.completedReceipt,
+           !receipts.contains(where: { $0.id == latest.id }) {
+            receipts.append(latest)
+        }
+        return receipts
+    }
+
+    var pinnedRefresh: RefreshOperation? {
+        guard let operation = refreshOperation, operation.completedReceipt == nil else { return nil }
+        return operation
+    }
 
     func activityEntry(id: String) -> Entry? {
         activity.first { $0.id == id } ?? operationActivity.first { $0.id == id }
@@ -645,9 +671,11 @@ final class WalletStore: ObservableObject {
             if let sweepOperation { unresolvedSweeps.append(sweepOperation) }
             persistUnresolvedChecks()
             clearPendingDispatch()
+            archivedRefreshes = []
             refreshOperation = nil
             sweepOperation = nil
             defaults.removeObject(forKey: preferenceKey("refresh"))
+            defaults.removeObject(forKey: preferenceKey("refreshHistory"))
             defaults.removeObject(forKey: preferenceKey("sweep"))
             phase = .needsSetup
         case .locked:
@@ -1399,12 +1427,17 @@ final class WalletStore: ObservableObject {
               refreshOperation?.isResolved != false else {
             throw WalletActionError(message: "Check the existing refresh before starting another.")
         }
-        // Keep the previous receipt until the user confirms the next submission.
+        // Save the previous receipt before replacing the current operation.
+        if let receipt = refreshOperation?.completedReceipt,
+           !archivedRefreshes.contains(where: { $0.id == receipt.id }) {
+            archivedRefreshes.append(receipt)
+            defaults.set(try? JSONEncoder().encode(archivedRefreshes), forKey: preferenceKey("refreshHistory"))
+        }
         refreshOperation = RefreshOperation(outpoints: outpoints, amountSat: amountSat, status: "Checking status")
         refreshCheckError = nil
         persistRefresh()
         do {
-            let result = try await client.refreshFunds(outpoints: outpoints, dryRun: false)
+            let result = try await submitRefresh(outpoints)
             let queued = result.queuedOutpoints ?? []
             refreshOperation = RefreshOperation(outpoints: queued.isEmpty ? outpoints : queued, amountSat: amountSat,
                                                status: queued.isEmpty ? "Action needed" : "In progress")
@@ -1464,18 +1497,22 @@ final class WalletStore: ObservableObject {
                   stateCreatingCallCount == 0, refreshOperation?.id == operation.id,
                   refreshOperation?.outpoints == operation.outpoints else { return }
             refreshCheckError = nil
-            refreshOperation?.confirmedCount = observation.confirmedCount
-            refreshOperation?.confirmedAmountSat = observation.confirmedAmountSat
-            refreshOperation?.remainingOutpoints = observation.remainingOutpoints
-            refreshOperation?.remainingAmountSat = observation.remainingAmountSat
-            refreshOperation?.canRetry = observation.retryAllowed == true
+            var updated = operation
+            updated.confirmedCount = observation.confirmedCount
+            updated.confirmedAmountSat = observation.confirmedAmountSat
+            updated.remainingOutpoints = observation.remainingOutpoints
+            updated.remainingAmountSat = observation.remainingAmountSat
+            updated.canRetry = observation.retryAllowed == true
             if observation.complete {
-                refreshOperation?.status = "Complete"
+                updated.id = updated.id ?? UUID().uuidString
+                updated.completedAt = Date()
+                updated.status = "Complete"
             } else if observation.retryAllowed == true {
-                refreshOperation?.status = (observation.confirmedCount ?? 0) > 0 ? "Partially refreshed" : "Not completed"
+                updated.status = (observation.confirmedCount ?? 0) > 0 ? "Partially refreshed" : "Not completed"
             } else {
-                refreshOperation?.status = "In progress"
+                updated.status = "In progress"
             }
+            refreshOperation = updated
             persistRefresh()
         } catch {
             guard checkedGeneration == generation, checkedNetwork == network,
@@ -1551,6 +1588,9 @@ final class WalletStore: ObservableObject {
         pendingDispatch = defaults.data(forKey: preferenceKey("pendingDispatch")).flatMap {
             try? JSONDecoder().decode(PendingDispatch.self, from: $0)
         }
+        archivedRefreshes = defaults.data(forKey: preferenceKey("refreshHistory")).flatMap {
+            try? JSONDecoder().decode([CompletedRefresh].self, from: $0)
+        } ?? []
         refreshOperation = defaults.data(forKey: preferenceKey("refresh")).flatMap {
             try? JSONDecoder().decode(RefreshOperation.self, from: $0)
         }
