@@ -304,10 +304,10 @@ index 00000000..c420147c
 +}
 diff --git a/sdk/wavewalletdk/client_recovery_mobile_test.go b/sdk/wavewalletdk/client_recovery_mobile_test.go
 new file mode 100644
-index 00000000..eef589f8
+index 00000000..31d24bf4
 --- /dev/null
 +++ b/sdk/wavewalletdk/client_recovery_mobile_test.go
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,353 @@
 +package wavewalletdk
 +
 +import (
@@ -494,6 +494,45 @@ index 00000000..eef589f8
 +	require.False(t, result.Complete)
 +}
 +
++// TestRefreshCompletionTimeUsesLastConsumingRound requires a date for every
++// selected input, then reports the time the final input settled.
++func TestRefreshCompletionTimeUsesLastConsumingRound(t *testing.T) {
++	t.Parallel()
++
++	if _, ok := any(&waverpc.VTXOSettlement{}).(interface {
++		GetConfirmedAtUnix() int64
++	}); !ok {
++		t.Skip("Older SDK pin has no settlement timestamp field")
++	}
++	settlement := func(seconds int64) *waverpc.VTXOSettlement {
++		result := &waverpc.VTXOSettlement{}
++		fixture := fmt.Sprintf(`{"height":100,"confirmedAtUnix":"%d"}`, seconds)
++		require.NoError(t, protojson.Unmarshal([]byte(fixture), result))
++		return result
++	}
++	forfeited := waverpc.VTXOStatus_VTXO_STATUS_FORFEITED
++	daemon := &recoveryDaemonClient{result: &waverpc.ListVTXOsResponse{
++		Vtxos: []*waverpc.VTXO{
++			{Outpoint: "a:0", Status: forfeited, Settlement: settlement(1000)},
++			{Outpoint: "b:0", Status: forfeited, Settlement: settlement(2000)},
++			{Outpoint: "other:0", Status: forfeited, Settlement: settlement(3000)},
++		},
++	}}
++	client := newExitTestClient(&recoveryExportClient{})
++	client.daemon = daemon
++	outpoints := []string{"a:0", "b:0"}
++	result, err := client.ObserveRefresh(t.Context(), outpoints)
++	require.NoError(t, err)
++	require.True(t, result.Complete)
++	require.EqualValues(t, 2000, result.CompletedAtUnix)
++
++	daemon.result.Vtxos[1].Settlement = settlement(0)
++	result, err = client.ObserveRefresh(t.Context(), outpoints)
++	require.NoError(t, err)
++	require.True(t, result.Complete)
++	require.Zero(t, result.CompletedAtUnix)
++}
++
 +// TestRefreshObservationMixedSettlement preserves the original selection while
 +// offering only positively live remaining inputs for another reviewed attempt.
 +func TestRefreshObservationMixedSettlement(t *testing.T) {
@@ -624,10 +663,10 @@ index 00000000..eef589f8
 +}
 diff --git a/sdk/wavewalletdk/client_refresh_status.go b/sdk/wavewalletdk/client_refresh_status.go
 new file mode 100644
-index 00000000..85d6c911
+index 00000000..df7cfad1
 --- /dev/null
 +++ b/sdk/wavewalletdk/client_refresh_status.go
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,189 @@
 +package wavewalletdk
 +
 +import (
@@ -648,6 +687,10 @@ index 00000000..85d6c911
 +	RemainingOutpoints []string
 +	RemainingAmountSat int64
 +	RetryAllowed       bool
++
++	// CompletedAtUnix records the latest consuming-round confirmation
++	// across the full selection. It is omitted if any input lacks a time.
++	CompletedAtUnix int64 `json:"CompletedAtUnix,omitempty"`
 +}
 +
 +// RecoveryInventory includes expired and in-flight Bitcoin funds that the
@@ -711,12 +754,23 @@ index 00000000..85d6c911
 +		return nil, fmt.Errorf("observe refresh settlement: %w", err)
 +	}
 +
-+	confirmed := make(map[string]int64)
++	type confirmedInput struct {
++		amountSat       int64
++		confirmedAtUnix int64
++	}
++	confirmed := make(map[string]confirmedInput)
 +	for _, v := range resp.GetVtxos() {
 +		if v.GetStatus() == waverpc.VTXOStatus_VTXO_STATUS_FORFEITED &&
 +			v.GetSettlement().GetHeight() > 0 {
 +
-+			confirmed[v.GetOutpoint()] = v.GetAmountSat()
++			input := confirmedInput{amountSat: v.GetAmountSat()}
++			// Android's older SDK pin still lacks the additive RPC field.
++			if dated, ok := any(v.GetSettlement()).(interface {
++				GetConfirmedAtUnix() int64
++			}); ok {
++				input.confirmedAtUnix = dated.GetConfirmedAtUnix()
++			}
++			confirmed[v.GetOutpoint()] = input
 +		}
 +	}
 +
@@ -724,14 +778,21 @@ index 00000000..85d6c911
 +		Total:              len(outpoints),
 +		RemainingOutpoints: []string{},
 +	}
++	allDated := true
++	var completedAtUnix int64
 +	for _, outpoint := range outpoints {
-+		if amount, ok := confirmed[outpoint]; ok {
++		if input, ok := confirmed[outpoint]; ok {
 +			result.ConfirmedCount++
-+			result.ConfirmedAmountSat += amount
++			result.ConfirmedAmountSat += input.amountSat
++			allDated = allDated && input.confirmedAtUnix > 0
++			completedAtUnix = max(completedAtUnix, input.confirmedAtUnix)
 +		}
 +	}
 +	result.Complete = result.Total > 0 &&
 +		result.ConfirmedCount == result.Total
++	if result.Complete && allDated {
++		result.CompletedAtUnix = completedAtUnix
++	}
 +	if result.Complete || result.Total == 0 {
 +		return result, nil
 +	}

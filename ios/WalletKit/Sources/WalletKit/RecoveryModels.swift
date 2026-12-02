@@ -181,9 +181,12 @@ public struct RefreshObservation: Decodable, Sendable {
     public let total: Int?
     public let remainingOutpoints: [String]?
     public let remainingAmountSat: Int64?
+    /// When the wallet recorded the final input's consuming round confirmation.
+    public let completedAtUnix: Int64?
     enum CodingKeys: String, CodingKey {
         case complete = "Complete", retryAllowed = "RetryAllowed"
         case confirmedCount = "ConfirmedCount", confirmedAmountSat = "ConfirmedAmountSat", total = "Total"
         case remainingOutpoints = "RemainingOutpoints", remainingAmountSat = "RemainingAmountSat"
+        case completedAtUnix = "CompletedAtUnix"
     }
 }

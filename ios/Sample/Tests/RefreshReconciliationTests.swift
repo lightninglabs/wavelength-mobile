@@ -152,6 +152,61 @@ final class RefreshReconciliationTests: XCTestCase {
         XCTAssertEqual(reopened.completedRefreshes.last?.completedAt, store.refreshOperation?.completedAt)
     }
 
+    func testLegacyReceiptBackfillsOnlyFromCompleteDatedSettlement() async throws {
+        let suite = "legacy-refresh-date-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("signet", forKey: "selectedNetwork")
+        defaults.set(Data(#"{"outpoints":["original:0"],"amountSat":66700,"status":"Complete"}"#.utf8),
+                     forKey: "signet.refresh")
+
+        var partialReads = 0
+        let partial = WalletStore(defaults: defaults, observeRefresh: { _ in
+            partialReads += 1
+            return try self.observation(confirmed: 1, retry: true, remaining: [],
+                                        complete: false, completedAtUnix: 1_795_000_000)
+        })
+        await partial.checkRefreshStatus()
+        await partial.checkRefreshStatus()
+        XCTAssertEqual(partialReads, 1)
+        XCTAssertEqual(partial.refreshOperation?.status, "Complete")
+        XCTAssertNil(partial.refreshOperation?.completedAt)
+
+        let timestamp: Int64 = 1_795_000_000
+        let complete = WalletStore(defaults: defaults, observeRefresh: { selected in
+            XCTAssertEqual(selected, ["original:0"])
+            return try self.observation(confirmed: 1, retry: false, remaining: [],
+                                        complete: true, completedAtUnix: timestamp)
+        })
+        await complete.checkRefreshStatus()
+        let reopened = WalletStore(defaults: defaults)
+        XCTAssertEqual(reopened.completedRefreshes.count, 1)
+        XCTAssertEqual(reopened.completedRefreshes.first?.amountSat, 66700)
+        XCTAssertEqual(reopened.completedRefreshes.first?.completedAt,
+                       Date(timeIntervalSince1970: TimeInterval(timestamp)))
+        XCTAssertNil(reopened.pinnedRefresh)
+    }
+
+    func testInProgressReceiptUsesSettlementTimeBeforeAppWoke() async throws {
+        let suite = "refresh-settlement-time-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("signet", forKey: "selectedNetwork")
+        let pending = RefreshOperation(outpoints: ["input:0"], amountSat: 6200, status: "In progress")
+        defaults.set(try JSONEncoder().encode(pending), forKey: "signet.refresh")
+        let timestamp: Int64 = 1_795_000_000
+        let store = WalletStore(defaults: defaults, observeRefresh: { _ in
+            try self.observation(confirmed: 1, retry: false, remaining: [], total: 1,
+                                 refreshed: 6200, available: 0, complete: true, completedAtUnix: timestamp)
+        })
+        XCTAssertNotNil(store.pinnedRefresh)
+        await store.checkRefreshStatus()
+        let reopened = WalletStore(defaults: defaults)
+        XCTAssertNil(reopened.pinnedRefresh)
+        XCTAssertEqual(reopened.completedRefreshes.first?.completedAt,
+                       Date(timeIntervalSince1970: TimeInterval(timestamp)))
+    }
+
     func testRestartDropsOldCheckAndAdmitsAnotherCheckOnTheSameNetwork() async throws {
         let suite = "restart-refresh-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -223,9 +278,10 @@ final class RefreshReconciliationTests: XCTestCase {
 
     private func observation(confirmed: Int, retry: Bool, remaining: [String], total: Int = 12,
                              refreshed: Int64 = 8000, available: Int64 = 4000,
-                             complete: Bool = false) throws -> RefreshObservation {
-        let object: [String: Any] = ["Complete": complete, "RetryAllowed": retry, "ConfirmedCount": confirmed,
+                             complete: Bool = false, completedAtUnix: Int64? = nil) throws -> RefreshObservation {
+        var object: [String: Any] = ["Complete": complete, "RetryAllowed": retry, "ConfirmedCount": confirmed,
             "ConfirmedAmountSat": refreshed, "Total": total, "RemainingOutpoints": remaining, "RemainingAmountSat": available]
+        if let completedAtUnix { object["CompletedAtUnix"] = completedAtUnix }
         return try JSONDecoder().decode(RefreshObservation.self, from: JSONSerialization.data(withJSONObject: object))
     }
 }
