@@ -29,6 +29,8 @@ struct PendingReceive: Codable, Equatable {
     let memo: String
     let network: String
     let identity: String?
+    /// Original denomination, when the invoice was created from a fiat quote.
+    var fiatAmount: ReceiveFiatAmount? = nil
 }
 
 /// PendingReceiveJournal keeps the single pending receive in the wallet's

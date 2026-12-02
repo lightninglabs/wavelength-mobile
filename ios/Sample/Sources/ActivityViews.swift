@@ -3,6 +3,7 @@ import WalletKit
 
 struct ActivityDetailView: View {
     @EnvironmentObject private var store: WalletStore
+    @Environment(\.locale) private var locale
     let entry: Entry
     @State private var details = false
     private var currentEntry: Entry { store.activityEntry(id: entry.id) ?? entry }
@@ -46,6 +47,10 @@ struct ActivityDetailView: View {
                                 Image(systemName: "chevron.right").font(.caption)
                             }.frame(minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(.plain)
+                    }
+                    if let fiat = store.receiveFiatAmount(for: currentEntry) {
+                        ValueRow(label: "Requested amount", value: fiat.formatted(locale: locale))
+                        YadioRateCredit()
                     }
                     ValueRow(label: "Network", value: currentEntry.activityRailLabel)
                     if !currentEntry.counterparty.isEmpty {
