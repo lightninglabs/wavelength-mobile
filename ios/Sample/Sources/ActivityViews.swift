@@ -83,32 +83,38 @@ struct ActivityHistoryRows: View {
     var showsEmpty = true
 
     var body: some View {
+        let items = store.visibleActivity
         VStack(spacing: 0) {
             if #available(iOS 17, *) {
-                rows.scrollTargetLayout()
+                rows(items).scrollTargetLayout()
             } else {
-                rows
+                rows(items)
             }
-            footer
+            footer(isEmpty: items.isEmpty)
         }
     }
 
-    private var rows: some View {
+    private func rows(_ items: [ActivityHistory.Item]) -> some View {
         LazyVStack(spacing: 0) {
-            ForEach(store.visibleActivity) { entry in
+            ForEach(items) { item in
                 VStack(spacing: 0) {
-                    NavigationLink(destination: ActivityDetailView(entry: entry)) {
-                        ActivityRow(entry: entry)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("activity.entry")
+                    row(item).buttonStyle(.plain).accessibilityIdentifier("activity.entry")
                     WalletDivider()
-                }.id(entry.id)
+                }.id(item.id)
             }
         }
     }
 
-    @ViewBuilder private var footer: some View {
+    @ViewBuilder private func row(_ item: ActivityHistory.Item) -> some View {
+        switch item {
+        case .entry(let entry):
+            NavigationLink(destination: ActivityDetailView(entry: entry)) { ActivityRow(entry: entry) }
+        case .refresh(let refresh):
+            NavigationLink(destination: CompletedRefreshDetailView(refresh: refresh)) { ActivityRow(refresh: refresh) }
+        }
+    }
+
+    @ViewBuilder private func footer(isEmpty: Bool) -> some View {
         let history = store.history
         if history.isLoading || (history.next == .first && !history.failed) {
             WalletLoadingIndicator(label: history.next == .first ? "Loading activity" : "Loading older activity")
@@ -124,10 +130,27 @@ struct ActivityHistoryRows: View {
             }
             .frame(minHeight: 44)
             .accessibilityIdentifier("activity.loadOlder")
-        } else if !store.visibleActivity.isEmpty || showsEmpty {
-            Text(store.visibleActivity.isEmpty ? "No activity" : "End of activity")
+        } else if !isEmpty || showsEmpty {
+            Text(isEmpty ? "No activity" : "End of activity")
                 .font(.subheadline).foregroundStyle(WalletTheme.secondary)
                 .padding(.vertical, 16)
         }
+    }
+}
+
+/// Shows the selected receipt even after a later refresh replaces the latest operation.
+private struct CompletedRefreshDetailView: View {
+    let refresh: CompletedRefresh
+
+    var body: some View {
+        WalletPage {
+            WalletAmount(amount: refresh.amountSat)
+            WalletStatus(text: "Complete", complete: true)
+            Text(refresh.completedAt?.formatted(date: .abbreviated, time: .shortened) ?? "Date unavailable")
+                .font(.subheadline)
+                .foregroundStyle(WalletTheme.secondary)
+        }
+        .navigationTitle("Refresh")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

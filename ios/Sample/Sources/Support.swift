@@ -138,7 +138,11 @@ enum WalletFormatting {
     }
 
     static func activityTime(_ value: String?) -> String? {
-        guard let date = parsedDate(value) else { return nil }
+        activityTime(for: parsedDate(value))
+    }
+
+    static func activityTime(for date: Date?) -> String? {
+        guard let date else { return nil }
         return date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated,
                               time: .shortened)
     }

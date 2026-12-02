@@ -57,6 +57,8 @@ final class RefreshReconciliationTests: XCTestCase {
         XCTAssertEqual(store.refreshOperation?.outpoints, inputs, "The original request stays intact")
         XCTAssertEqual(store.refreshOperation?.remainingOutpoints, Array(inputs[8...]))
         XCTAssertEqual(store.refreshOperation?.isResolved, true)
+        XCTAssertNotNil(store.pinnedRefresh, "A partial refresh still offers a retry")
+        XCTAssertNil(store.refreshOperation?.completedReceipt)
         XCTAssertNil(store.networkSwitchBlockedReason)
         XCTAssertNil(store.refreshCheckError)
         XCTAssertFalse(store.isCheckingRefresh)
@@ -75,6 +77,79 @@ final class RefreshReconciliationTests: XCTestCase {
         let saved = try JSONDecoder().decode(RefreshOperation.self, from: XCTUnwrap(defaults.data(forKey: "signet.refresh")))
         XCTAssertEqual(saved.outpoints, inputs)
         XCTAssertEqual(saved.confirmedCount, 8)
+    }
+
+    func testConfirmedRefreshStopsPinningAndKeepsItsCompletionTimeAcrossLaunches() async throws {
+        let suite = "complete-refresh-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("signet", forKey: "selectedNetwork")
+        let original = RefreshOperation(outpoints: ["input:0"], amountSat: 6200, status: "In progress")
+        defaults.set(try JSONEncoder().encode(original), forKey: "signet.refresh")
+        var reads = 0
+        let store = WalletStore(defaults: defaults, observeRefresh: { _ in
+            reads += 1
+            return try self.observation(confirmed: 1, retry: false, remaining: [], total: 1,
+                                        refreshed: 6200, available: 0, complete: true)
+        })
+        XCTAssertNotNil(store.pinnedRefresh)
+        let before = Date()
+        await store.checkRefreshStatus()
+        XCTAssertNil(store.pinnedRefresh)
+        let receipt = try XCTUnwrap(store.refreshOperation?.completedReceipt)
+        let completedAt = try XCTUnwrap(receipt.completedAt)
+        XCTAssertGreaterThanOrEqual(completedAt, before)
+        XCTAssertLessThanOrEqual(completedAt, Date())
+        XCTAssertEqual(receipt.amountSat, 6200)
+        await store.checkRefreshStatus()
+        XCTAssertEqual(reads, 1)
+
+        let reopened = WalletStore(defaults: defaults)
+        XCTAssertNil(reopened.pinnedRefresh)
+        XCTAssertEqual(reopened.refreshOperation?.completedReceipt?.completedAt, completedAt)
+        XCTAssertEqual(reopened.refreshOperation?.completedReceipt?.id, receipt.id)
+
+        // Build 32 encoded completed refreshes without a timestamp.
+        defaults.set(Data(#"{"outpoints":["legacy:0"],"amountSat":66700,"status":"Complete"}"#.utf8), forKey: "signet.refresh")
+        let upgraded = WalletStore(defaults: defaults)
+        XCTAssertNil(upgraded.pinnedRefresh)
+        XCTAssertEqual(upgraded.refreshOperation?.completedReceipt?.amountSat, 66700)
+        XCTAssertNil(upgraded.refreshOperation?.completedReceipt?.completedAt)
+    }
+
+    func testStartingAnotherRefreshPreservesBothReceiptsAcrossRelaunch() async throws {
+        let suite = "archived-refresh-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("signet", forKey: "selectedNetwork")
+        let first = RefreshOperation(outpoints: ["first:0"], amountSat: 6200, status: "Complete",
+                                     completedAt: Date(timeIntervalSince1970: 1_800_000_000))
+        defaults.set(try JSONEncoder().encode(first), forKey: "signet.refresh")
+        let store = WalletStore(defaults: defaults, applicationIsActive: { true },
+            submitRefresh: { outpoints in
+                XCTAssertEqual(outpoints, ["second:0"])
+                // The native request can succeed even when its reply is lost.
+                throw WalletActionError(message: "Refresh reply lost")
+            }, observeRefresh: { outpoints in
+                XCTAssertEqual(outpoints, ["second:0"])
+                return try self.observation(confirmed: 1, retry: false, remaining: [], total: 1,
+                                            refreshed: 2000, available: 0, complete: true)
+            })
+        do {
+            try await store.startRefresh(outpoints: ["second:0"], amountSat: 2000)
+            XCTFail("Expected the submission error")
+        } catch {
+            XCTAssertEqual(store.pinnedRefresh?.outpoints, ["second:0"])
+        }
+        let pending = WalletStore(defaults: defaults)
+        XCTAssertEqual(pending.completedRefreshes.map(\.amountSat), [6200])
+
+        await store.checkRefreshStatus()
+        let reopened = WalletStore(defaults: defaults)
+        XCTAssertNil(reopened.pinnedRefresh)
+        XCTAssertEqual(reopened.completedRefreshes.map(\.amountSat), [6200, 2000])
+        XCTAssertEqual(reopened.completedRefreshes.first?.completedAt, first.completedAt)
+        XCTAssertEqual(reopened.completedRefreshes.last?.completedAt, store.refreshOperation?.completedAt)
     }
 
     func testRestartDropsOldCheckAndAdmitsAnotherCheckOnTheSameNetwork() async throws {
@@ -147,8 +222,9 @@ final class RefreshReconciliationTests: XCTestCase {
     }
 
     private func observation(confirmed: Int, retry: Bool, remaining: [String], total: Int = 12,
-                             refreshed: Int64 = 8000, available: Int64 = 4000) throws -> RefreshObservation {
-        let object: [String: Any] = ["Complete": false, "RetryAllowed": retry, "ConfirmedCount": confirmed,
+                             refreshed: Int64 = 8000, available: Int64 = 4000,
+                             complete: Bool = false) throws -> RefreshObservation {
+        let object: [String: Any] = ["Complete": complete, "RetryAllowed": retry, "ConfirmedCount": confirmed,
             "ConfirmedAmountSat": refreshed, "Total": total, "RemainingOutpoints": remaining, "RemainingAmountSat": available]
         return try JSONDecoder().decode(RefreshObservation.self, from: JSONSerialization.data(withJSONObject: object))
     }
