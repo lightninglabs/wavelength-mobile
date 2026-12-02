@@ -25,7 +25,7 @@ import androidx.fragment.app.FragmentActivity
 import engineering.lightning.wavelength.BuildConfig
 import engineering.lightning.wavelength.data.*
 
-internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Exit"), REFRESH("Refresh"), RECOVERY("Recovery"), UNILATERAL("Unilateral exit"), SWEEP("Send on-chain funds"), EXPORT("Recovery export"), SETTINGS("Settings"), CONNECTION("Connection"), SECURITY("Security"), NOTIFICATIONS("Notifications"), CREDIT("Credit"), ACTIVITY("Payment"), DIAGNOSTICS("Diagnostics") }
+internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Cooperative exit"), REFRESH("Refresh"), RECOVERY("Recovery"), UNILATERAL("Unilateral exit"), SWEEP("Send on-chain funds"), EXPORT("Recovery export"), SETTINGS("Settings"), CURRENCY("Currency"), CONNECTION("Connection"), SECURITY("Security"), NOTIFICATIONS("Notifications"), CREDIT("Credit"), ACTIVITY("Payment"), DIAGNOSTICS("Diagnostics") }
 
 @Composable internal fun SettingsScreen(session: WalletSession, state: WalletUiState, modifier: Modifier,
   navigate: (WalletScreen) -> Unit, diagnostics: Boolean = false) {
@@ -33,10 +33,12 @@ internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Exit"), RE
   Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp)) {
     SettingsNavigation("Notifications", Icons.Outlined.Notifications) { navigate(WalletScreen.NOTIFICATIONS) }; HorizontalDivider()
     SettingsNavigation("Security", Icons.Outlined.Lock) { navigate(WalletScreen.SECURITY) }; HorizontalDivider()
-    SettingsNavigation("Credit", Icons.Outlined.Toll) { navigate(WalletScreen.CREDIT) }; HorizontalDivider()
-    SettingsNavigation("Exit", Icons.Outlined.ArrowOutward) { navigate(WalletScreen.EXIT) }; HorizontalDivider()
+    SettingsNavigation("Currency", Icons.Outlined.CurrencyExchange) { navigate(WalletScreen.CURRENCY) }; HorizontalDivider()
     SettingsNavigation("Refresh", Icons.Outlined.Refresh) { navigate(WalletScreen.REFRESH) }; HorizontalDivider()
+    SettingsNavigation("Unilateral exit", Icons.Outlined.ArrowOutward) { navigate(WalletScreen.UNILATERAL) }; HorizontalDivider()
     SettingsNavigation("Recovery", Icons.Outlined.Restore) { navigate(WalletScreen.RECOVERY) }; HorizontalDivider()
+    SettingsNavigation("Credit", Icons.Outlined.Toll) { navigate(WalletScreen.CREDIT) }; HorizontalDivider()
+    SettingsNavigation("Cooperative exit", Icons.Outlined.ArrowOutward) { navigate(WalletScreen.EXIT) }; HorizontalDivider()
     if (diagnostics) { SettingsNavigation("Diagnostics", Icons.Outlined.MonitorHeart) { navigate(WalletScreen.DIAGNOSTICS) }; HorizontalDivider() }
     SettingsNavigation("Appearance", Icons.Outlined.Contrast, state.appearance.title) { appearance = true }; HorizontalDivider()
     SettingsNavigation("Connection", Icons.Outlined.Language) { navigate(WalletScreen.CONNECTION) }; HorizontalDivider()

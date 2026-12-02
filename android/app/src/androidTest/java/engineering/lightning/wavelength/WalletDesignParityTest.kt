@@ -13,8 +13,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import engineering.lightning.wavewalletdk.client.*
-import engineering.lightning.wavelength.data.PaymentUiState
-import engineering.lightning.wavelength.data.WalletNetwork
+import engineering.lightning.wavelength.data.*
 import engineering.lightning.wavelength.ui.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -116,7 +115,7 @@ class WalletDesignParityTest {
           val hasKeyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
           SideEffect { keyboardVisible.value = hasKeyboard }
           Column(Modifier.fillMaxWidth().fillMaxHeight(.95f).imePadding()) {
-            ReceiveScreen(PaymentUiState(), emptyList(), { amount, note -> request = amount to note }, {})
+            ReceiveScreen(PaymentUiState(), emptyList(), { amount, note, _ -> request = amount to note }, {})
           }
         }
       }
@@ -130,4 +129,37 @@ class WalletDesignParityTest {
     compose.onNodeWithText("Create request").assertIsDisplayed().performClick()
     assertEquals(1700L to "Parity", request)
   }
+
+  @Test fun expiredFiatQuoteRequiresAnotherTapWhenTheAmountChanges() {
+    var submitted: Pair<Long, FiatRequestAmount?>? = null
+    val now = System.currentTimeMillis()
+    var loads = 0
+    compose.setContent {
+      WalletTheme(dark.value) {
+        Column(Modifier.fillMaxSize().imePadding()) {
+          ReceiveScreen(PaymentUiState(), emptyList(), { amount, _, fiat -> submitted = amount to fiat }, {},
+            preferences = ReceivePreferences(defaultCurrency = ReceiveCurrency.USD),
+            loadRates = {
+              val first = loads++ == 0
+              val timestamp = if (first) now - 301_000 else now
+              val rate = if (first) 100_000 else 80_000
+              YadioRateTable.decode("""{"base":"BTC","timestamp":$timestamp,"BTC":{"USD":$rate,"EUR":80000}}""")
+            })
+        }
+      }
+    }
+    compose.onNodeWithContentDescription("Currency, USD").performClick()
+    compose.onNodeWithText("EUR").performClick()
+    compose.onNodeWithContentDescription("Currency, EUR").performClick()
+    compose.onNodeWithText("USD").performClick()
+    compose.onNodeWithContentDescription("Amount (USD)").performTextInput("25")
+    compose.onNodeWithText("≈ ${sats(25_000)}").assertIsDisplayed()
+    compose.onNodeWithText("Create request").performClick()
+    compose.onNodeWithText("Rate updated. Review the amount.").assertIsDisplayed()
+    assertNull(submitted)
+    compose.onNodeWithText("≈ ${sats(31_250)}").assertIsDisplayed()
+    compose.onNodeWithText("Create request").performClick()
+    assertEquals(31_250L to FiatRequestAmount(ReceiveCurrency.USD, "25"), submitted)
+  }
+
 }

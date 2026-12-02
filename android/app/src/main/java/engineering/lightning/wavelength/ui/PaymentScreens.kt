@@ -51,6 +51,8 @@ import engineering.lightning.wavelength.data.*
 import engineering.lightning.wavewalletdk.client.InvoiceDetails
 import engineering.lightning.wavewalletdk.client.Entry
 import kotlin.math.roundToInt
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -120,8 +122,8 @@ internal fun paymentHandleTopPadding(bodySpace: Int, safeTop: Int): Int {
           Text(screen!!, Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium)
         }
         if (screen == "Receive" && payment.pending == null && !payment.blocked) {
-          ReceiveScreen(payment, state.activity, { amount, note -> session.payments.receive(amount, note) },
-            { session.payments.deposit() })
+          ReceiveScreen(payment, state.activity, session.payments::receive, session.payments::deposit,
+            preferences = state.receivePreferences, savedFiat = session::receiveFiatAmount)
         } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
           when {
             payment.pending != null || payment.blocked -> {
@@ -281,7 +283,9 @@ internal class SendAmounts {
   }
 }
 
-@Composable private fun AmountInput(amount: TextFieldState, focus: FocusRequester? = null) {
+@Composable private fun AmountInput(amount: TextFieldState, focus: FocusRequester? = null,
+  currency: ReceiveCurrency = ReceiveCurrency.SATS, enabled: Boolean = true,
+  onCurrencySelected: ((ReceiveCurrency) -> Unit)? = null) {
   val centered = focus != null
   Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     if (!centered) {
@@ -294,45 +298,97 @@ internal class SendAmounts {
       verticalAlignment = Alignment.CenterVertically) {
       val fieldWidth = if (focus == null) Modifier.weight(1f) else
         Modifier.weight(1f, fill = false).width(IntrinsicSize.Min).focusRequester(focus)
-      BasicTextField(state = amount, modifier = fieldWidth.semantics { contentDescription = "Amount (sats)" },
-        lineLimits = TextFieldLineLimits.SingleLine, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+      BasicTextField(state = amount, enabled = enabled,
+        modifier = fieldWidth.semantics { contentDescription = "Amount (${currency.code})" },
+        lineLimits = TextFieldLineLimits.SingleLine, keyboardOptions = KeyboardOptions(
+          keyboardType = if (currency.fractionDigits == 0) KeyboardType.Number else KeyboardType.Decimal),
         textStyle = amountStyle, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), decorator = { field ->
           Box {
             if (amount.text.isEmpty()) Text("0", style = amountStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
             field()
           }
         })
-      Text("sats", Modifier.padding(start = if (centered) 8.dp else 0.dp), fontSize = 22.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
+      if (onCurrencySelected != null) {
+        CurrencyMenu(currency, enabled, onCurrencySelected)
+      } else {
+        Text(currency.code, Modifier.padding(start = if (centered) 8.dp else 0.dp), fontSize = 22.sp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
     }
   }
+}
+
+/** Loads a reference rate independently of the wallet or a payment request. */
+private suspend fun loadReceiveRates(currency: ReceiveCurrency): YadioRateTable? = try {
+  YadioRates.table(currency)
+} catch (error: CancellationException) {
+  throw error
+} catch (_: Exception) {
+  null
 }
 
 @Composable internal fun ColumnScope.ReceiveScreen(
   payment: PaymentUiState,
   activity: List<Entry>,
-  receive: (Long, String) -> Unit,
+  receive: (Long, String, FiatRequestAmount?) -> Unit,
   deposit: () -> Unit,
+  preferences: ReceivePreferences = ReceivePreferences(),
+  savedFiat: (String) -> FiatRequestAmount? = { null },
+  loadRates: suspend (ReceiveCurrency) -> YadioRateTable? = ::loadReceiveRates,
 ) {
-  val amount = rememberTextFieldState()
+  val drafts = remember { mutableMapOf<ReceiveCurrency, TextFieldState>() }
+  var selectedCurrency by remember(preferences) { mutableStateOf(preferences.effectiveCurrency) }
+  val amount = drafts.getOrPut(selectedCurrency) { TextFieldState() }
   val note = rememberTextFieldState()
   val focus = remember { FocusRequester() }
   val focusManager = LocalFocusManager.current
+  val scope = rememberCoroutineScope()
   var onchain by remember { mutableStateOf(false) }
   val currentEntry = activity.firstOrNull {
     it.id == payment.result?.id || (payment.request.isNotEmpty() && it.request?.onchainAddress == payment.request)
   } ?: payment.result
   val hasRequest = payment.request.isNotEmpty()
-  val amountSat = amount.text.toString().toLongOrNull() ?: 0
+  val usesFiat = selectedCurrency != ReceiveCurrency.SATS
+  val input = amount.text.toString()
+  val original = selectedCurrency.parse(input, Locale.getDefault())
+  var rates by remember { mutableStateOf<YadioRateTable?>(null) }
+  var loadingRates by remember { mutableStateOf(false) }
+  var refreshingQuote by remember { mutableStateOf(false) }
+  var retry by remember { mutableIntStateOf(0) }
+  var changedQuote by remember(selectedCurrency, input) { mutableStateOf(false) }
+  val amountSat = if (usesFiat) original?.let { rates?.satoshis(it) }
+    else input.toLongOrNull()?.takeIf { it in 1..MAX_SAT }
+  val enabled = !payment.busy && !refreshingQuote
+  val needsRates = !hasRequest && !onchain && usesFiat
+
+  LaunchedEffect(needsRates, retry) {
+    if (needsRates) {
+      loadingRates = true
+      rates = loadRates(selectedCurrency)
+      loadingRates = false
+    } else {
+      loadingRates = false
+    }
+  }
 
   Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(24.dp)) {
     if (hasRequest) {
-      if (!onchain && currentEntry != null && currentEntry.amountSat > 0) Amount(currentEntry.amountSat)
+      val fiat = currentEntry?.let { savedFiat(it.id) }
+      if (!onchain && currentEntry != null && currentEntry.amountSat > 0) {
+        Amount(currentEntry.amountSat)
+        if (fiat != null) {
+          Text("≈ ${fiat.formatted()} when created", color = MaterialTheme.colorScheme.onSurfaceVariant)
+          YadioRateCredit()
+        }
+      }
       StatusLine(currentEntry?.statusLabel ?: "Waiting for payment", currentEntry?.showsProgress == true)
       if (currentEntry?.awaitingPayment != false) {
         RequestCard(payment.request, showAddress = onchain)
-        if (!onchain) DetailSection { CopyRow("Invoice", payment.request) }
+        if (!onchain) DetailSection {
+          if (fiat != null) SettingsValue("Requested amount", fiat.formatted())
+          CopyRow("Invoice", payment.request)
+        }
       }
     } else {
       SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -340,11 +396,33 @@ internal class SendAmounts {
           SegmentedButton(selected = onchain == (index == 1), onClick = {
             onchain = index == 1
             if (onchain) focusManager.clearFocus()
-          }, enabled = !payment.busy, shape = SegmentedButtonDefaults.itemShape(index, 2)) { Text(label) }
+          }, enabled = enabled, shape = SegmentedButtonDefaults.itemShape(index, 2)) { Text(label) }
         }
       }
       if (!onchain) {
-        AmountInput(amount, focus)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          AmountInput(amount, focus, selectedCurrency, enabled,
+            onCurrencySelected = if (preferences.provider == RateProvider.YADIO) {
+              { selectedCurrency = it }
+            } else null)
+          if (usesFiat) when {
+            loadingRates || refreshingQuote -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            amountSat != null -> {
+              Text("≈ ${sats(amountSat)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+              YadioRateCredit()
+              if (changedQuote) Text("Rate updated. Review the amount.", style = MaterialTheme.typography.bodySmall)
+            }
+            rates?.price(selectedCurrency) == null -> {
+              Text("Exchange rate unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Row {
+                TextButton({ retry++ }, enabled = enabled) { Text("Retry") }
+                TextButton({ selectedCurrency = ReceiveCurrency.SATS }, enabled = enabled) { Text("Use sats") }
+              }
+            }
+            input.isNotEmpty() -> Text("Enter a valid amount worth at least 1 sat.",
+              color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
         val window = LocalWindowInfo.current
         LaunchedEffect(Unit) {
           snapshotFlow { window.isWindowFocused }.first { it }
@@ -358,9 +436,32 @@ internal class SendAmounts {
   if (!hasRequest) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
       WalletButton(if (payment.busy) "Creating…" else if (onchain) "Create address" else "Create request",
-        !payment.busy && (onchain || amountSat > 0)) {
-        focusManager.clearFocus()
-        if (onchain) deposit() else receive(amountSat, note.text.toString())
+        enabled && (onchain || amountSat != null && !loadingRates)) {
+        if (onchain) {
+          focusManager.clearFocus()
+          deposit()
+        } else if (amountSat != null) {
+          val memo = note.text.toString()
+          if (original == null || rates?.freshAt(System.currentTimeMillis()) == true) {
+            focusManager.clearFocus()
+            receive(amountSat, memo, original)
+          } else {
+            // Revalidate an expired quote before submitting the amount the user saw.
+            scope.launch {
+              refreshingQuote = true
+              val updated = loadRates(original.currency)
+              rates = updated
+              refreshingQuote = false
+              val refreshed = updated?.satoshis(original) ?: return@launch
+              if (refreshed == amountSat) {
+                focusManager.clearFocus()
+                receive(amountSat, memo, original)
+              } else {
+                changedQuote = true
+              }
+            }
+          }
+        }
       }
     }
   }
