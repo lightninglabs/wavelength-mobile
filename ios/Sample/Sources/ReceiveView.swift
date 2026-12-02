@@ -158,7 +158,7 @@ struct ReceiveView: View {
                     TextField("0", text: amount)
                         .textFieldStyle(.plain)
                         .multilineTextAlignment(.trailing)
-                        .keyboardType(currency == .sats ? .numberPad : .decimalPad)
+                        .keyboardType(currency.fractionDigits == 0 ? .numberPad : .decimalPad)
                         .focused($amountFocused)
                         .accessibilityLabel("Amount in \(currency.name(locale: locale))")
                         .accessibilityIdentifier("receive.amount")
@@ -174,7 +174,7 @@ struct ReceiveView: View {
                         rateChanged = false
                     })) {
                         ForEach(ReceiveCurrency.allCases) { option in
-                            Text(option.name(locale: locale)).tag(option)
+                            Text(option.rawValue).tag(option)
                         }
                     }
                 } label: {
@@ -188,7 +188,7 @@ struct ReceiveView: View {
                     .frame(minHeight: 44)
                     .fixedSize()
                 }
-                .accessibilityLabel("Currency, \(currency.name(locale: locale))")
+                .accessibilityLabel("Currency, \(currency.rawValue)")
                 .accessibilityIdentifier("receive.currency")
             }
         }
@@ -287,7 +287,7 @@ struct ReceiveView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     if !showsRequest { requestActions }
                     if let entry = currentEntry, let fiat = store.receiveFiatAmount(for: entry) {
-                        ValueRow(label: "Requested amount", value: fiat.formattedWithCode(locale: locale))
+                        ValueRow(label: "Requested amount", value: fiat.formatted(locale: locale))
                         if !showsRequest { YadioRateCredit() }
                     }
                     requestValue.font(.system(.caption, design: .monospaced))

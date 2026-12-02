@@ -6,11 +6,39 @@ enum ReceiveCurrency: String, CaseIterable, Identifiable, Codable, Sendable {
     case usd = "USD"
     case eur = "EUR"
     case gbp = "GBP"
+    case aud = "AUD"
+    case brl = "BRL"
+    case cad = "CAD"
+    case chf = "CHF"
+    case cny = "CNY"
+    case czk = "CZK"
+    case dkk = "DKK"
+    case hkd = "HKD"
     case huf = "HUF"
+    case inr = "INR"
+    case jpy = "JPY"
+    case krw = "KRW"
+    case mxn = "MXN"
+    case nok = "NOK"
+    case nzd = "NZD"
+    case pln = "PLN"
+    case sek = "SEK"
+    case sgd = "SGD"
+    case thb = "THB"
+    case `try` = "TRY"
+    case zar = "ZAR"
 
     var id: String { rawValue }
 
-    /// The localized name for the currency picker.
+    /// Maximum fractional digits for the receive editor.
+    var fractionDigits: Int {
+        switch self {
+        case .sats, .jpy, .krw: return 0
+        default: return 2
+        }
+    }
+
+    /// Speak the localized currency name for the amount field.
     func name(locale: Locale) -> String {
         if self == .sats { return "Satoshis" }
         return locale.localizedString(forCurrencyCode: rawValue) ?? rawValue
@@ -21,7 +49,10 @@ enum ReceiveCurrency: String, CaseIterable, Identifiable, Codable, Sendable {
         guard self != .sats, text.count <= 20 else { return nil }
         let separator = locale.decimalSeparator ?? "."
         let parts = text.components(separatedBy: separator)
-        guard parts.count <= 2, parts.count != 2 || parts[1].count <= 2 else { return nil }
+        guard parts.count == 1 ||
+                (parts.count == 2 && fractionDigits > 0 && parts[1].count <= fractionDigits) else {
+            return nil
+        }
 
         var normalized = ""
         for character in parts.joined(separator: ".") {
@@ -60,13 +91,8 @@ struct ReceiveFiatAmount: Codable, Equatable, Sendable {
     let value: Decimal
     let currency: ReceiveCurrency
 
-    /// Use the device locale while retaining the currency entered by the user.
+    /// Use localized numbers and an unambiguous three-letter currency code.
     func formatted(locale: Locale) -> String {
-        value.formatted(.currency(code: currency.rawValue).locale(locale))
-    }
-
-    /// Include the currency code in details to disambiguate shared symbols.
-    func formattedWithCode(locale: Locale) -> String {
         value.formatted(.currency(code: currency.rawValue).presentation(.isoCode).locale(locale))
     }
 

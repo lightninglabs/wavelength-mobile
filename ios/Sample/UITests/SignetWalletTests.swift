@@ -131,7 +131,16 @@ final class SignetWalletTests: XCTestCase {
         app.buttons["wallet.receive"].tap()
         let amount = app.textFields["receive.amount"]
         XCTAssertTrue(amount.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["receive.currency"].label.contains("Dollar"))
+        let currency = app.buttons["receive.currency"]
+        XCTAssertTrue(currency.label.contains("USD"))
+        currency.tap()
+        let yen = app.buttons["JPY"]
+        XCTAssertTrue(yen.waitForExistence(timeout: 5))
+        yen.tap()
+        XCTAssertTrue(currency.label.contains("JPY"))
+        currency.tap()
+        app.buttons["USD"].tap()
+        amount.tap()
         app.typeText("25.50")
         let quote = app.staticTexts["receive.satQuote"]
         XCTAssertTrue(quote.waitForExistence(timeout: 15))
@@ -141,7 +150,10 @@ final class SignetWalletTests: XCTestCase {
         app.buttons["receive.create"].tap()
         let copy = app.buttons["receive.copy"]
         XCTAssertTrue(copy.waitForExistence(timeout: 45))
-        XCTAssertTrue(app.staticTexts["≈ $25.50 when created"].exists)
+        let fiat = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "USD", "25.50")
+        ).firstMatch
+        XCTAssertTrue(fiat.exists)
         copy.tap()
         app.buttons["Close"].tap()
 

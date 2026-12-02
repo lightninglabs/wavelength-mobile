@@ -4,7 +4,6 @@ import SwiftUI
 struct CurrencySettingsView: View {
     @AppStorage("defaultReceiveCurrency") private var defaultCurrency = ReceiveCurrency.sats
     @AppStorage("exchangeRateProvider") private var provider = ExchangeRateProvider.yadio
-    @Environment(\.locale) private var locale
 
     var body: some View {
         WalletPage {
@@ -16,7 +15,7 @@ struct CurrencySettingsView: View {
                     set: { defaultCurrency = $0 }
                 )) {
                     ForEach(ReceiveCurrency.allCases) { currency in
-                        Text(currency.name(locale: locale)).tag(currency)
+                        Text(currency.rawValue).tag(currency)
                     }
                 }
                 .pickerStyle(.menu)

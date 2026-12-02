@@ -49,7 +49,7 @@ struct ActivityDetailView: View {
                         }.buttonStyle(.plain)
                     }
                     if let fiat = store.receiveFiatAmount(for: currentEntry) {
-                        ValueRow(label: "Requested amount", value: fiat.formattedWithCode(locale: locale))
+                        ValueRow(label: "Requested amount", value: fiat.formatted(locale: locale))
                         YadioRateCredit()
                     }
                     ValueRow(label: "Network", value: currentEntry.activityRailLabel)

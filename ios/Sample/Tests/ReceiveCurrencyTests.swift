@@ -15,6 +15,18 @@ final class ReceiveCurrencyTests: XCTestCase {
         XCTAssertNil(ReceiveCurrency.sats.fiatAmount("25", locale: hungarian))
     }
 
+    func testWholeUnitCurrenciesAndISOCodeFormatting() throws {
+        let locale = Locale(identifier: "en_US")
+        let yen = try XCTUnwrap(ReceiveCurrency.jpy.fiatAmount("2500", locale: locale))
+        XCTAssertEqual(yen.value, 2500)
+        XCTAssertTrue(yen.formatted(locale: locale).contains("JPY"))
+        XCTAssertNil(ReceiveCurrency.jpy.fiatAmount("2500.5", locale: locale))
+        XCTAssertNil(ReceiveCurrency.krw.fiatAmount("2500.5", locale: locale))
+
+        let dollars = try XCTUnwrap(ReceiveCurrency.cad.fiatAmount("25.50", locale: locale))
+        XCTAssertTrue(dollars.formatted(locale: locale).contains("CAD"))
+    }
+
     func testSatoshiConversionRoundsAndBoundsAmount() throws {
         let amount = ReceiveFiatAmount(value: 25, currency: .usd)
         XCTAssertEqual(amount.satoshis(at: 100_000), 25_000)
