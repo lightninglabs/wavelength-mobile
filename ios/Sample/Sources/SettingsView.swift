@@ -35,6 +35,9 @@ struct SettingsView: View {
                     .tint(WalletTheme.secondary)
             }
             WalletDivider()
+            NavigationLink(destination: CurrencySettingsView()) { settingsRow("Currency", "arrow.left.arrow.right") }
+                .accessibilityIdentifier("settings.currency")
+            WalletDivider()
             NavigationLink(destination: ConnectionSettingsView()) { settingsRow("Connection", "network") }
             NetworkSelectionButton()
         }

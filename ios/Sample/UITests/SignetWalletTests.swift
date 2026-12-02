@@ -96,6 +96,64 @@ final class SignetWalletTests: XCTestCase {
         assertInvoice(app, memo: memo, invoice: invoice)
     }
 
+    func testFiatReceiveUsesQuotedSatoshis() throws {
+        guard ProcessInfo.processInfo.environment["WAVELENGTH_UI_SIGNET"] == "1" else {
+            throw XCTSkip("Set WAVELENGTH_UI_SIGNET=1 to run the live signet smoke test")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-selectedNetwork", "signet", "-AppleLocale", "en_US",
+                               "-defaultReceiveCurrency", "USD", "-exchangeRateProvider", "Yadio",
+                               "-biometricUnlockEnabled", "NO"]
+        app.launch()
+
+        // A fresh simulator uses the normal setup flow. The fixture never
+        // reveals or reads the disposable recovery words.
+        let setup = app.buttons["Create wallet"]
+        if !app.buttons["wallet.receive"].exists && setup.waitForExistence(timeout: 10) {
+            setup.tap()
+            let acknowledgement = app.switches["I saved my recovery words"]
+            for _ in 0..<8 where !acknowledgement.isHittable { app.swipeUp() }
+            acknowledgement.tap()
+            app.buttons["backup.create"].tap()
+        }
+        waitForWallet(app)
+
+        app.buttons["wallet.settings"].tap()
+        let settings = app.buttons["settings.currency"]
+        for _ in 0..<4 where !settings.isHittable { app.swipeUp() }
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["Default currency"].exists)
+        XCTAssertTrue(app.staticTexts["Rate provider"].exists)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        app.buttons["wallet.receive"].tap()
+        let amount = app.textFields["receive.amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["receive.currency"].label.contains("Dollar"))
+        app.typeText("25.50")
+        let quote = app.staticTexts["receive.satQuote"]
+        XCTAssertTrue(quote.waitForExistence(timeout: 15))
+        let quotedSats = String(quote.label.dropFirst("≈ ".count))
+        XCTAssertTrue(quotedSats.hasSuffix(" sats"))
+
+        app.buttons["receive.create"].tap()
+        let copy = app.buttons["receive.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 45))
+        XCTAssertTrue(app.staticTexts["≈ $25.50 when created"].exists)
+        copy.tap()
+        app.buttons["Close"].tap()
+
+        app.buttons["wallet.send"].tap()
+        app.buttons["send.paste"].tap()
+        XCTAssertTrue(app.buttons["send.changeInvoice"].waitForExistence(timeout: 10))
+        let exactAmount = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", quotedSats)
+        ).firstMatch
+        XCTAssertTrue(exactAmount.exists, "The signed invoice must match the sat quote")
+    }
+
     private func waitForWallet(_ app: XCUIApplication) {
         let receive = app.buttons["wallet.receive"]
         XCTAssertTrue(receive.waitForExistence(timeout: 90), "Wallet did not open")

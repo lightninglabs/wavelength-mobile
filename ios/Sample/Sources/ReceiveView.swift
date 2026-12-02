@@ -10,12 +10,30 @@ private enum ReceiveRail: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private enum ReceiveRateState {
+    case loading
+    case available(YadioRateTable)
+    case unavailable
+
+    var table: YadioRateTable? {
+        if case .available(let table) = self { return table }
+        return nil
+    }
+}
+
 struct ReceiveView: View {
     @EnvironmentObject private var store: WalletStore
     @Environment(\.presentationMode) private var presentationMode
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var rail: ReceiveRail = .lightning
-    @State private var amount = ""
+    @Environment(\.locale) private var locale
+    @AppStorage("defaultReceiveCurrency") private var defaultCurrency = ReceiveCurrency.sats
+    @AppStorage("exchangeRateProvider") private var rateProvider = ExchangeRateProvider.yadio
+    @State private var selectedCurrency: ReceiveCurrency?
+    @State private var amounts: [ReceiveCurrency: String] = [:]
+    @State private var rateState: ReceiveRateState = .loading
+    @State private var rateRetry = 0
+    @State private var rateChanged = false
     @FocusState private var amountFocused: Bool
     @State private var memo = ""
     @State private var request = ""
@@ -28,7 +46,6 @@ struct ReceiveView: View {
     init(existingEntry: Entry? = nil) {
         _initialEntry = State(initialValue: existingEntry)
         _request = State(initialValue: existingEntry?.request?.lightningInvoice ?? "")
-        _amount = State(initialValue: existingEntry.map { String($0.amountSat) } ?? "")
     }
 
     private var currentEntry: Entry? {
@@ -39,6 +56,33 @@ struct ReceiveView: View {
     }
     private var showsRequest: Bool {
         currentEntry?.isAwaitingIncomingPayment ?? true
+    }
+
+    private var currency: ReceiveCurrency {
+        rateProvider.receiveCurrency(preferred: selectedCurrency ?? defaultCurrency)
+    }
+
+    private var amount: Binding<String> {
+        Binding(get: { amounts[currency, default: ""] }, set: {
+            amounts[currency] = $0
+            rateChanged = false
+        })
+    }
+
+    private var fiatAmount: ReceiveFiatAmount? {
+        currency.fiatAmount(amount.wrappedValue, locale: locale)
+    }
+
+    private var requestedSats: Int64? {
+        if currency == .sats {
+            guard let sats = Int64(amount.wrappedValue), sats > 0 else { return nil }
+            return sats
+        }
+        return fiatAmount.flatMap { rateState.table?.satoshis(for: $0) }
+    }
+
+    private var rateRequest: Int? {
+        request.isEmpty && rail == .lightning && currency != .sats ? rateRetry : nil
     }
 
     var body: some View {
@@ -69,6 +113,10 @@ struct ReceiveView: View {
             }
             .sheet(isPresented: $showingShare) { ShareSheet(items: [request]) }
             .onAppear { if request.isEmpty && !store.offchainAvailable { rail = .onchain } }
+            .task(id: rateRequest) {
+                guard rateRequest != nil else { return }
+                await loadRates()
+            }
             .onChange(of: currentEntry?.status) { status in
                 if status == "complete" { WalletFeedback.completed() }
             }
@@ -86,7 +134,10 @@ struct ReceiveView: View {
         .pickerStyle(.segmented)
         .accessibilityIdentifier("receive.rail")
         if rail == .lightning {
-            amountEntry
+            VStack(spacing: 4) {
+                amountEntry
+                if currency != .sats { exchangeRateStatus }
+            }
             DisclosureGroup("Note") {
                 TextField("Optional", text: $memo).accessibilityIdentifier("receive.memo").padding(.top, 12)
             }
@@ -99,30 +150,83 @@ struct ReceiveView: View {
     /// Size the editor to its digits so the caret and unit stay together.
     private var amountEntry: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(amount.isEmpty ? "0" : amount)
+            Text(amount.wrappedValue.isEmpty ? "0" : amount.wrappedValue)
                 .lineLimit(1)
                 .hidden()
                 .padding(.horizontal, 2)
                 .overlay {
-                    TextField("0", text: $amount)
+                    TextField("0", text: amount)
                         .textFieldStyle(.plain)
                         .multilineTextAlignment(.trailing)
-                        .keyboardType(.numberPad)
+                        .keyboardType(currency == .sats ? .numberPad : .decimalPad)
                         .focused($amountFocused)
-                        .accessibilityLabel("Amount in satoshis")
+                        .accessibilityLabel("Amount in \(currency.name(locale: locale))")
                         .accessibilityIdentifier("receive.amount")
                 }
                 .font(.system(size: 54, weight: .regular))
                 .privacySensitive()
-            Text("sats")
-                .font(.title2)
-                .foregroundStyle(WalletTheme.secondary)
-                .fixedSize()
+            if rateProvider == .off {
+                Text("sats").font(.title2).foregroundStyle(WalletTheme.secondary).fixedSize()
+            } else {
+                Menu {
+                    Picker("Currency", selection: Binding(get: { currency }, set: {
+                        selectedCurrency = $0
+                        rateChanged = false
+                    })) {
+                        ForEach(ReceiveCurrency.allCases) { option in
+                            Text(option.name(locale: locale)).tag(option)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(currency.rawValue)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                    }
+                    .font(.title3)
+                    .foregroundStyle(WalletTheme.secondary)
+                    .padding(.leading, 8)
+                    .frame(minHeight: 44)
+                    .fixedSize()
+                }
+                .accessibilityLabel("Currency, \(currency.name(locale: locale))")
+                .accessibilityIdentifier("receive.currency")
+            }
         }
         .frame(maxWidth: .infinity, minHeight: 100)
         .contentShape(Rectangle())
         .onTapGesture { amountFocused = true }
         .onAppear { amountFocused = store.offchainAvailable }
+    }
+
+    /// Show the exact sat quote or a way to continue if the provider is down.
+    @ViewBuilder private var exchangeRateStatus: some View {
+        if case .loading = rateState {
+            ProgressView().controlSize(.small).accessibilityLabel("Loading exchange rate")
+        } else if let sats = requestedSats {
+            Text("≈ \(WalletFormatting.sats(sats))")
+                .foregroundStyle(WalletTheme.secondary)
+                .accessibilityIdentifier("receive.satQuote")
+                .privacySensitive()
+            YadioRateCredit()
+            if rateChanged {
+                Text("Rate updated. Review the amount.")
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            }
+        } else if rateState.table?.price(for: currency) == nil {
+            Text("Exchange rate unavailable").foregroundStyle(WalletTheme.secondary)
+            HStack(spacing: 16) {
+                Button("Retry") { rateRetry += 1 }
+                Button("Use sats") {
+                    selectedCurrency = .sats
+                    rateChanged = false
+                    amountFocused = true
+                }
+            }
+            .font(.footnote)
+        } else if !amount.wrappedValue.isEmpty {
+            Text("Enter a valid amount worth at least 1 sat.")
+                .font(.footnote).foregroundStyle(WalletTheme.secondary)
+        }
     }
 
     /// Keep the primary action reachable above the active keyboard.
@@ -133,7 +237,7 @@ struct ReceiveView: View {
         }
         .buttonStyle(WalletButtonStyle())
         .disabled(isLoading || !store.isReady || !store.operatorAvailable ||
-                  (rail == .lightning && ((Int64(amount) ?? 0) <= 0 || !store.offchainAvailable)))
+                  (rail == .lightning && (requestedSats == nil || !store.offchainAvailable)))
         .accessibilityIdentifier("receive.create")
     }
 
@@ -151,8 +255,14 @@ struct ReceiveView: View {
             }
         } else {
             VStack(spacing: 12) {
-                if rail == .lightning, let sats = Int64(amount), sats > 0 {
-                    WalletAmount(amount: sats)
+                if rail == .lightning, let entry = currentEntry, entry.amountSat > 0 {
+                    WalletAmount(amount: entry.amountSat)
+                    if let fiat = store.receiveFiatAmount(for: entry) {
+                        Text("≈ \(fiat.formatted(locale: locale)) when created")
+                            .foregroundStyle(WalletTheme.secondary)
+                            .privacySensitive()
+                        YadioRateCredit()
+                    }
                 }
                 WalletStatus(text: "Waiting for payment")
                     .foregroundStyle(WalletTheme.secondary)
@@ -176,6 +286,10 @@ struct ReceiveView: View {
             DisclosureGroup("Details", isExpanded: $details) {
                 VStack(alignment: .leading, spacing: 20) {
                     if !showsRequest { requestActions }
+                    if let entry = currentEntry, let fiat = store.receiveFiatAmount(for: entry) {
+                        ValueRow(label: "Requested amount", value: fiat.formattedWithCode(locale: locale))
+                        if !showsRequest { YadioRateCredit() }
+                    }
                     requestValue.font(.system(.caption, design: .monospaced))
                     if !showsRequest, let entry = currentEntry {
                         if let reason = entry.failureReason,
@@ -214,19 +328,47 @@ struct ReceiveView: View {
             .accessibilityIdentifier("receive.request")
     }
 
+    /// Discard results from a form task cancelled by switching payment methods.
+    private func loadRates() async {
+        rateState = .loading
+        do {
+            let table = try await YadioRates.shared.table()
+            try Task.checkCancellation()
+            rateState = .available(table)
+        } catch {
+            guard !Task.isCancelled else { return }
+            rateState = .unavailable
+        }
+    }
+
+    /// Submit the amount shown in the form. A changed quote needs another tap.
     private func createRequest() {
         guard !isLoading else { return }
-        amountFocused = false
+        let sats = requestedSats
+        let fiat = fiatAmount
         isLoading = true
         Task {
             defer { isLoading = false }
             do {
                 if rail == .lightning {
-                    let result = try await store.receiveLightning(amountSat: Int64(amount) ?? 0,
-                        memo: memo.trimmingCharacters(in: .whitespacesAndNewlines))
+                    guard let sats else { return }
+                    if let fiat, rateState.table?.isFresh(at: Date()) != true {
+                        await loadRates()
+                        guard let refreshed = rateState.table?.satoshis(for: fiat) else { return }
+                        if refreshed != sats {
+                            rateChanged = true
+                            return
+                        }
+                    }
+                    amountFocused = false
+                    let result = try await store.receiveLightning(
+                        amountSat: sats, memo: memo.trimmingCharacters(in: .whitespacesAndNewlines),
+                        fiatAmount: fiat
+                    )
                     initialEntry = result.entry
                     request = result.invoice
                 } else {
+                    amountFocused = false
                     request = try await store.newDepositAddress(amountHintSat: 0).address
                 }
             } catch { errorMessage = error.walletMessage }

@@ -541,7 +541,8 @@ final class WalletStore: ObservableObject {
         }
     }
 
-    func receiveLightning(amountSat: Int64, memo: String) async throws -> ReceiveResult {
+    func receiveLightning(amountSat: Int64, memo: String,
+                          fiatAmount: ReceiveFiatAmount? = nil) async throws -> ReceiveResult {
         try await beginStateCreatingCall()
         defer { endStateCreatingCall() }
         try requireForegroundInteraction()
@@ -553,7 +554,8 @@ final class WalletStore: ObservableObject {
         // from Activity.
         let client = client
         let pending = PendingReceive(requestID: UUID().uuidString, amountSat: amountSat, memo: memo,
-                                     network: network.rawValue, identity: notificationRuntimeIdentity)
+                                     network: network.rawValue, identity: notificationRuntimeIdentity,
+                                     fiatAmount: fiatAmount)
         return try await ReceiveAdmission.create(
             pending,
             journal: pendingReceiveJournal,
@@ -569,7 +571,7 @@ final class WalletStore: ObservableObject {
                 try await client.lookupReceive(requestID: requestID)
             },
             enroll: { result in
-                Self.enrollReceive(result, pending: pending, receiptContext: receiptContext)
+                self.enrollReceive(result, pending: pending, receiptContext: receiptContext)
             }
         )
     }
@@ -582,14 +584,25 @@ final class WalletStore: ObservableObject {
             journal: pendingReceiveJournal,
             lookup: { try await client.lookupReceive(requestID: $0) },
             enroll: { pending, result in
-                Self.enrollReceive(result, pending: pending,
-                                   receiptContext: WalletNotifications.shared.receiptCreationContext())
+                self.enrollReceive(result, pending: pending,
+                               receiptContext: WalletNotifications.shared.receiptCreationContext())
             }
         )
     }
 
-    private static func enrollReceive(_ result: ReceiveResult, pending: PendingReceive,
-                                      receiptContext: ReceiptCreationContext?) {
+    /// Read the original amount saved against this wallet's receive entry.
+    func receiveFiatAmount(for entry: Entry) -> ReceiveFiatAmount? {
+        defaults.data(forKey: preferenceKey("receiveFiat.\(entry.id)")).flatMap {
+            try? JSONDecoder().decode(ReceiveFiatAmount.self, from: $0)
+        }
+    }
+
+    private func enrollReceive(_ result: ReceiveResult, pending: PendingReceive,
+                               receiptContext: ReceiptCreationContext?) {
+        // Persist on both normal admission and recovery before clearing the pending request.
+        if let fiatAmount = pending.fiatAmount, let data = try? JSONEncoder().encode(fiatAmount) {
+            defaults.set(data, forKey: "\(pending.network).receiveFiat.\(result.entry.id)")
+        }
         if let identity = pending.identity {
             WalletNotifications.shared.enrollReceiveWork(result, network: pending.network, identity: identity)
         }
