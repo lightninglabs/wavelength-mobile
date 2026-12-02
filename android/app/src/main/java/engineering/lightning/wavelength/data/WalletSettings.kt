@@ -21,6 +21,15 @@ enum class WalletNetwork(val wire: String, val title: String, val invoiceHrp: St
   companion object { fun fromWire(value: String?) = entries.firstOrNull { it.wire == value } ?: SIGNET }
 }
 
+/** Time allowed to return to a previously authenticated wallet after backgrounding. */
+enum class AutoLockDelay(val seconds: Int, val title: String) {
+  IMMEDIATELY(0, "Immediately"), THIRTY_SECONDS(30, "30 seconds"),
+  ONE_MINUTE(60, "1 minute"), FIVE_MINUTES(300, "5 minutes");
+
+  /** At the deadline the wallet requires fresh authentication. */
+  internal fun permitsResume(startedAt: Long, now: Long) = now - startedAt in 0 until seconds * 1_000L
+}
+
 enum class WalletAppearance(val title: String) { SYSTEM("System"), DARK("Signal Dark"), LIGHT("Porcelain Light") }
 
 enum class CaptureLevel(val wire: String, val title: String) { ERROR("error", "Error"), WARN("warn", "Warning"), INFO("info", "Info"), DEBUG("debug", "Debug"), TRACE("trace", "Trace") }
@@ -86,6 +95,14 @@ class WalletPreferences(context: Context) {
     preferences.getString("${network.wire}.receive-fiat.$id", null)?.let {
       runCatching { Json.decodeFromString<FiatRequestAmount>(it) }.getOrNull()
     }
+
+  val autoLockDelay get() = AutoLockDelay.entries.firstOrNull {
+    it.seconds == preferences.getInt("auto-lock-seconds", 0)
+  } ?: AutoLockDelay.IMMEDIATELY
+
+  fun autoLockDelay(value: AutoLockDelay) {
+    check(preferences.edit().putInt("auto-lock-seconds", value.seconds).commit()) { "Could not save auto-lock delay." }
+  }
 
   fun network(network: WalletNetwork): NetworkSettings {
     fun text(key: String) = preferences.getString("${network.wire}.$key", "").orEmpty()

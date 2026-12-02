@@ -1,6 +1,7 @@
 package engineering.lightning.wavelength.data
 
 import android.content.Context
+import android.os.SystemClock
 import android.os.UserManager
 import engineering.lightning.wavelength.background.*
 import kotlinx.coroutines.flow.first
@@ -33,10 +34,13 @@ class WalletSession(private val context: Context) {
   private val mutable = MutableStateFlow(WalletUiState(network = preferences.selectedNetwork,
     settings = preferences.network(preferences.selectedNetwork), appearance = preferences.appearance,
     authentication = preferences.authentication, captureLevel = preferences.captureLevel,
-    receivePreferences = preferences.receivePreferences))
+    receivePreferences = preferences.receivePreferences,
+    autoLockDelay = preferences.autoLockDelay))
   val state = mutable.asStateFlow()
   private var observations: Job? = null
   private var foreground = false
+  private var foregroundEpoch = 0L
+  private var backgroundGrace: Pair<WalletNetwork, Long>? = null
   private var history = ActivityHistory()
   private var activityCursor = 0L
   private val activitySignals = Channel<Unit>(Channel.CONFLATED)
@@ -73,22 +77,29 @@ class WalletSession(private val context: Context) {
     })
 
   fun resume() {
+    val epoch = ++foregroundEpoch
+    val current = state.value
+    val grace = backgroundGrace
+    backgroundGrace = null
+    val canResumeWithoutAuthentication = grace?.first == current.network &&
+      current.autoLockDelay.permitsResume(grace.second, SystemClock.elapsedRealtime())
     foreground = true
     maintenance.interrupt()
     diagnostics.begin(state.value.network)
     scope.launch { lifecycle.withLock {
-      if (!foreground) return@withLock
+      if (!foreground || epoch != foregroundEpoch) return@withLock
       try {
         if (!client.isRunning) startCurrent()
         val info = client.getInfo()
-        if (!foreground) return@withLock
+        if (!foreground || epoch != foregroundEpoch) return@withLock
         diagnostics.stage("Daemon available")
         mutable.update { it.copy(info = info) }
         when {
           state.value.phase == WalletPhase.BACKUP -> Unit
           info.walletState == WalletState.NONE -> mutable.update { it.copy(phase = WalletPhase.SETUP) }
           mutable.value.phase == WalletPhase.OPEN -> startObservations()
-          !state.value.authentication || pendingUnlock == state.value.network -> openCurrent(false)
+          !state.value.authentication || pendingUnlock == state.value.network ||
+            (canResumeWithoutAuthentication && current.network == state.value.network) -> openCurrent(false)
           else -> mutable.update { it.copy(phase = WalletPhase.LOCKED) }
         }
       } catch (error: Exception) { fail(error) }
@@ -96,6 +107,10 @@ class WalletSession(private val context: Context) {
   }
 
   fun pause() {
+    foregroundEpoch++
+    val current = state.value
+    backgroundGrace = if (current.phase == WalletPhase.OPEN && current.authentication &&
+      current.autoLockDelay != AutoLockDelay.IMMEDIATELY) current.network to SystemClock.elapsedRealtime() else null
     foreground = false
     if (state.value.phase == WalletPhase.BACKUP) {
       creation.discard()
@@ -195,7 +210,8 @@ class WalletSession(private val context: Context) {
       payments = paymentOperations(network, generation)
       mutable.value = WalletUiState(network = network, settings = preferences.network(network),
         appearance = preferences.appearance, authentication = preferences.authentication, captureLevel = preferences.captureLevel,
-        receivePreferences = preferences.receivePreferences)
+        receivePreferences = preferences.receivePreferences,
+        autoLockDelay = preferences.autoLockDelay)
       startCurrent()
       val info = client.getInfo()
       mutable.update { it.copy(info = info, phase = if (info.walletState == WalletState.NONE) WalletPhase.SETUP else WalletPhase.LOCKED) }
@@ -237,6 +253,10 @@ class WalletSession(private val context: Context) {
     return fiatHistory(network).read(entryId) ?: preferences.legacyReceiveFiat(network, entryId)
   }
 
+  fun setAutoLockDelay(value: AutoLockDelay) = preferenceChange {
+    preferences.autoLockDelay(value)
+    mutable.update { it.copy(autoLockDelay = value) }
+  }
   fun setAuthentication(value: Boolean) = preferenceChange {
     preferences.authentication(value); mutable.update { it.copy(authentication = value) }
     if (!value && state.value.phase == WalletPhase.LOCKED) open()
@@ -639,6 +659,7 @@ data class WalletUiState(
   val authentication: Boolean = true,
   val captureLevel: CaptureLevel = CaptureLevel.INFO,
   val receivePreferences: ReceivePreferences = ReceivePreferences(),
+  val autoLockDelay: AutoLockDelay = AutoLockDelay.IMMEDIATELY,
   val recoveryWords: List<String>? = null,
   val info: Info? = null,
   val balance: Balance? = null,

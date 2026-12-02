@@ -101,7 +101,29 @@ internal enum class WalletScreen(val title: String) { HOME(""), EXIT("Cooperativ
       Switch(state.authentication, { enabled -> authenticate { session.setAuthentication(enabled) } }, enabled = available)
     }
     HorizontalDivider()
-    SettingsValue("Auto-lock", if (state.authentication) "Immediately" else "Off")
+    var chooseDelay by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+      Text("Auto-lock", Modifier.weight(1f))
+      if (state.authentication) {
+        Box {
+          TextButton({ chooseDelay = true }) { Text(state.autoLockDelay.title) }
+          DropdownMenu(expanded = chooseDelay, onDismissRequest = { chooseDelay = false }) {
+            AutoLockDelay.entries.forEach { delay ->
+              DropdownMenuItem(text = { Text(delay.title) }, onClick = {
+                chooseDelay = false
+                if (delay.seconds > state.autoLockDelay.seconds) {
+                  authenticate { session.setAutoLockDelay(delay) }
+                } else {
+                  session.setAutoLockDelay(delay)
+                }
+              })
+            }
+          }
+        }
+      } else {
+        Text("Off", color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
     Text("Your wallet stays encrypted.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
   }
 }

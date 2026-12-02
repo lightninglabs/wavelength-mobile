@@ -64,7 +64,25 @@ private struct SecuritySettingsView: View {
                 .disabled(store.isWorking || (!WalletAuthentication.available && !store.biometricUnlockEnabled))
                 .accessibilityIdentifier("settings.biometric")
             WalletDivider()
-            HStack { Text("Auto-lock"); Spacer(); Text(store.biometricUnlockEnabled ? "Immediately" : "Off").foregroundStyle(WalletTheme.secondary) }
+            HStack {
+                Text("Auto-lock")
+                Spacer()
+                if store.biometricUnlockEnabled {
+                    Picker("Auto-lock", selection: Binding(get: { store.autoLockDelay }, set: { delay in
+                        Task { await store.setAutoLockDelay(delay) }
+                    })) {
+                        ForEach(WalletAutoLockDelay.allCases) { delay in
+                            Text(delay.title).tag(delay)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .tint(WalletTheme.secondary)
+                    .accessibilityIdentifier("settings.autoLock")
+                } else {
+                    Text("Off").foregroundStyle(WalletTheme.secondary)
+                }
+            }
             Text("Your wallet stays encrypted. Background updates can run while the app is locked.")
                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
         }.navigationTitle("Security").navigationBarTitleDisplayMode(.inline)
