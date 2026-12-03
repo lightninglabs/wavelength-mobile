@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import engineering.lightning.wavelength.data.*
 import engineering.lightning.wavewalletdk.client.Entry
+import java.time.Instant
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -100,7 +102,7 @@ import kotlin.math.abs
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun WalletHome(
+@Composable internal fun WalletHome(
   session: WalletSession,
   state: WalletUiState,
   list: LazyListState,
@@ -115,6 +117,7 @@ import kotlin.math.abs
   }
   val back: () -> Unit = { if (stack.size > 1) stack = stack.dropLast(1) }
   var selected by remember { mutableStateOf<String?>(null) }
+  var selectedRefresh by remember { mutableStateOf<CompletedRefresh?>(null) }
   val scope = rememberCoroutineScope()
   LaunchedEffect(state.phase, state.notificationTarget) {
     val target = state.notificationTarget
@@ -144,6 +147,16 @@ import kotlin.math.abs
       WalletScreen.EXPORT -> { RecoveryExportScreen(session, page); return@Scaffold }
       WalletScreen.SWEEP -> { SweepScreen(session, state.network, page); return@Scaffold }
       WalletScreen.REFRESH -> { key(state.network) { RefreshScreen(session, state.network, page, showsRefreshReceipt) }; return@Scaffold }
+      WalletScreen.REFRESH_DETAIL -> {
+        selectedRefresh?.let { receipt ->
+          FundPage(page) {
+            Amount(receipt.amountSat)
+            Text("Complete")
+            Text(refreshTime(receipt), color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+        return@Scaffold
+      }
       WalletScreen.EXIT -> { CooperativeExitScreen(session, state.network, page); return@Scaffold }
       WalletScreen.SECURITY -> { SecurityScreen(session, state, page, authenticate); return@Scaffold }
       WalletScreen.CREDIT -> { CreditScreen(state, page); return@Scaffold }
@@ -157,7 +170,7 @@ import kotlin.math.abs
       else -> Unit
     }
     val history = state.history
-    val entries = remember(history.entries) { visibleActivity(history.entries) }
+    val entries = remember(history, state.completedRefreshes) { activityItems(history, state.completedRefreshes) }
     LazyColumn(
       Modifier.fillMaxSize().padding(padding).testTag("activity.list")
         .activityBottomPull(list, history.nextCursor != null && !history.loading, session::loadOlderActivity),
@@ -197,16 +210,25 @@ import kotlin.math.abs
       }
       state.refreshAmountSat?.let { amount ->
         item(key = "wallet.refresh-operation") {
-          SettingsNavigation("Refresh", Icons.Outlined.Refresh, if (amount > 0) sats(amount) else "") {
-            showsRefreshReceipt = true
-            stack = stack + WalletScreen.REFRESH
+          Column(Modifier.testTag("wallet.refresh.active")) {
+            SettingsNavigation("Refresh", Icons.Outlined.Refresh, if (amount > 0) sats(amount) else "") {
+              showsRefreshReceipt = true
+              stack = stack + WalletScreen.REFRESH
+            }
+            Text(state.refreshStatus, Modifier.padding(start = 36.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HorizontalDivider()
           }
-          Text(state.refreshStatus, Modifier.padding(start = 36.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          HorizontalDivider()
         }
       }
-      items(entries, key = { "activity:${it.id}" }) { item ->
-        ActivityRow(item) { selected = item.id; navigate(WalletScreen.ACTIVITY) }
+      items(entries, key = { it.key }) { item ->
+        when (item) {
+          is ActivityItem.Payment -> ActivityRow(item.entry) { selected = item.entry.id; navigate(WalletScreen.ACTIVITY) }
+          is ActivityItem.Refresh -> ActivityLine(Icons.Outlined.Refresh, "Refresh", sats(item.receipt.amountSat),
+            "Complete", refreshTime(item.receipt)) {
+            selectedRefresh = item.receipt
+            navigate(WalletScreen.REFRESH_DETAIL)
+          }
+        }
         HorizontalDivider()
       }
       item(key = "wallet.activity-footer") { ActivityFooter(history, entries.isEmpty() && state.refreshAmountSat == null, session::loadOlderActivity) }
@@ -239,18 +261,29 @@ import kotlin.math.abs
 }
 
 @Composable private fun ActivityRow(entry: Entry, onClick: () -> Unit) {
+  val awaiting = entry.awaitingPayment || (entry.kind == "receive" && entry.failureCode == "expired")
+  val prefix = if (awaiting || (entry.incoming && entry.status == "pending")) "" else if (entry.incoming) "+" else "−"
+  ActivityLine(if (entry.incoming) Icons.Outlined.SouthWest else Icons.Outlined.ArrowOutward,
+    entry.title, prefix + sats(abs(entry.amountSat)), entry.statusLabel, activityTime(entry.createdAt), awaiting, onClick)
+}
+
+private fun refreshTime(receipt: CompletedRefresh): String =
+  receipt.completedAtUnix?.let { activityTime(Instant.ofEpochSecond(it).toString()) } ?: "Date unavailable"
+
+@Composable private fun ActivityLine(
+  icon: ImageVector, title: String, amount: String, status: String, time: String,
+  mutedAmount: Boolean = false, onClick: () -> Unit,
+) {
   Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-    Icon(if (entry.incoming) Icons.Outlined.SouthWest else Icons.Outlined.ArrowOutward, null, Modifier.size(24.dp))
+    Icon(icon, null, Modifier.size(24.dp))
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(entry.title, Modifier.weight(1f), maxLines = 1)
-        val awaiting = entry.awaitingPayment || (entry.kind == "receive" && entry.failureCode == "expired")
-        val prefix = if (awaiting || (entry.incoming && entry.status == "pending")) "" else if (entry.incoming) "+" else "−"
-        Text(prefix + sats(abs(entry.amountSat)), color = if (awaiting) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+        Text(title, Modifier.weight(1f), maxLines = 1)
+        Text(amount, color = if (mutedAmount) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
       }
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(entry.statusLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-        Text(activityTime(entry.createdAt), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        Text(time, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
       }
     }
   }

@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import engineering.lightning.wavelength.data.*
 import engineering.lightning.wavewalletdk.client.*
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -37,14 +38,12 @@ private data class RefreshQuote(val result: RefreshResult, val amountSat: Long)
   LaunchedEffect(revision) {
     preview = null
     try {
-      val saved = journal.read()
+      val (saved, firstObservation) = session.inspectRefresh(network)
       receipt = saved
+      observation = firstObservation
+      error = null
       if (saved != null) {
-        do {
-          val observed = session.inspect { it.observeRefresh(saved.outpoints) }
-          observation = observed
-          error = null
-          if (observed.complete || observed.retryAllowed) break
+        while (observation?.let { !it.complete && !it.retryAllowed } == true) {
           followsReceipt = true
           if (funds == null) {
             funds = session.inspect { client ->
@@ -52,7 +51,10 @@ private data class RefreshQuote(val result: RefreshResult, val amountSat: Long)
             }
           }
           delay(5_000)
-        } while (true)
+          val (checked, observed) = session.inspectRefresh(network)
+          check(checked != null && checked.id == saved.id && checked.outpoints == saved.outpoints) { "Refresh changed. Check status." }
+          observation = observed
+        }
       }
       session.inspect { client ->
         val available = client.recoveryInventory().vtxos.filter { it.status == "live" || it.status == "expired" }
@@ -90,10 +92,11 @@ private data class RefreshQuote(val result: RefreshResult, val amountSat: Long)
     scope.launch {
       try {
         session.fundsAction(network) { client, requireOwner ->
-          check(journal.read() == saved) { "Refresh changed. Check status." }
-          val next = RefreshReceipt(quote.result.outpoints, quote.amountSat)
+          val ledger = journal.read()
+          check(ledger.current == saved) { "Refresh changed. Check status." }
+          val next = RefreshReceipt(quote.result.outpoints, quote.amountSat, id = UUID.randomUUID().toString())
           requireOwner()
-          journal.write(next)
+          journal.write(ledger.copy(current = next))
           followsReceipt = true
           receipt = next
           observation = null
@@ -103,8 +106,8 @@ private data class RefreshQuote(val result: RefreshResult, val amountSat: Long)
             if (queued.isNotEmpty() && queued != next.outpoints) {
               val queuedFunds = funds.orEmpty().filter { it.outpoint in queued }
               val amount = queuedFunds.sumOf { it.amountSat }
-              val admitted = RefreshReceipt(queued, amount)
-              journal.write(admitted)
+              val admitted = next.copy(outpoints = queued, amountSat = amount)
+              journal.write(ledger.copy(current = admitted))
               receipt = admitted
               funds = queuedFunds
             }

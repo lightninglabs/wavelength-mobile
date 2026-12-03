@@ -2,6 +2,7 @@ package engineering.lightning.wavelength
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +20,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
+import java.time.Instant
+import kotlinx.coroutines.cancel
 
 class WalletDesignParityTest {
   @get:Rule val compose = createComposeRule()
@@ -102,6 +105,38 @@ class WalletDesignParityTest {
     compose.onNodeWithText("Start refresh").assertIsDisplayed()
     compose.onNodeWithText("Expiry group 19").performScrollTo().assertIsDisplayed()
     compose.onNodeWithText("Start refresh").assertIsDisplayed()
+  }
+
+  @Test fun completedRefreshMovesIntoTheTimelineAndOpensItsOwnReceipt() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val session = WalletSession(context)
+    val newer = Entry(id = "new", kind = "send", status = "complete", note = "Newer payment",
+      amountSat = 1700, createdAt = "2026-11-18T00:00:17Z")
+    val older = newer.copy(id = "old", note = "Older payment", createdAt = "2026-11-18T00:00:15Z")
+    val timestamp = Instant.parse("2026-11-18T00:00:16Z").epochSecond
+    val receipt = CompletedRefresh("complete", 6200, timestamp)
+    var wallet by mutableStateOf(WalletUiState(phase = WalletPhase.OPEN, balance = Balance(),
+      refreshAmountSat = 6200, refreshStatus = "In progress",
+      history = ActivityHistoryState(entries = listOf(newer, older), loaded = true)))
+    try {
+      compose.setContent {
+        WalletTheme(dark.value) { WalletHome(session, wallet, rememberLazyListState()) {} }
+      }
+      val list = compose.onNodeWithTag("activity.list")
+      list.performScrollToNode(hasTestTag("wallet.refresh.active"))
+      compose.onNodeWithTag("wallet.refresh.active").assertIsDisplayed()
+
+      compose.runOnIdle { wallet = wallet.copy(refreshAmountSat = null, completedRefreshes = listOf(receipt)) }
+      list.performScrollToNode(hasText("6,200 sats"))
+      compose.onNodeWithTag("wallet.refresh.active").assertDoesNotExist()
+      val row = compose.onNodeWithText("6,200 sats").assertIsDisplayed()
+      val top = row.fetchSemanticsNode().boundsInRoot.top
+      assertTrue(compose.onNodeWithText("Newer payment").fetchSemanticsNode().boundsInRoot.top < top)
+      assertTrue(compose.onNodeWithText("Older payment").fetchSemanticsNode().boundsInRoot.top > top)
+      row.performClick()
+      compose.onNodeWithText("Complete").assertIsDisplayed()
+      compose.onNodeWithText(activityTime(Instant.ofEpochSecond(timestamp).toString())).assertIsDisplayed()
+    } finally { session.scope.cancel() }
   }
 
   @Test fun onChainRequestShowsTheFullAddressWithCopyAndShare() {
