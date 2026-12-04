@@ -10,7 +10,7 @@ final class MaxSendUITests: XCTestCase {
         let destination = app.textFields["send.destination"]
         XCTAssertTrue(destination.waitForExistence(timeout: 10))
         destination.tap()
-        destination.typeText("tb1ptest")
+        destination.typeText(signetAddress)
         checkAmountSwitch(app, amount: "1234", screenshot: "On-chain Max")
         destination.tap()
         // The first test left the caret at the destination's end. Clear it
@@ -62,6 +62,22 @@ final class MaxSendUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "25.50")
     }
 
+    func testInvalidDestinationShowsAnInlineError() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--send-form-test", "-selectedNetwork", "signet"]
+        app.launch()
+        let destination = app.textFields["send.destination"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 10))
+        destination.tap()
+        destination.typeText("not an address")
+        let error = app.staticTexts["send.invoiceError"]
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertEqual(error.label, "This isn’t a valid Bitcoin address or Lightning invoice.")
+        XCTAssertFalse(app.textFields["send.amount"].exists)
+        capture("iOS Send invalid destination")
+    }
+
     private func capture(_ name: String) {
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = name
@@ -86,6 +102,9 @@ final class MaxSendUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, amount)
     }
+
+    // BIP-350 test vector.
+    private let signetAddress = "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c"
 
     // Synthetic key and payment hash. Valid for decoding, never payable.
     private let amountlessInvoice = "lntbs1p40e9fppp5zvqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdq6f4shsgrnv4hxggz4fys8getnwsxqxfvcqcqmzvq5vkzy2rh9087u875y3k6jg4qvwen2fdgn9j52qxwnsaw04v5a0snm65p4wr9fh5y6zalsqwm7c4ae7rtcgt8rzujh6ud5rts85gpan8rgz"
