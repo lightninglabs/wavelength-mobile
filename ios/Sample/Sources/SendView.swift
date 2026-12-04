@@ -19,6 +19,7 @@ struct SendView: View {
     @State private var amount = ""
     @State private var invoice: InvoiceDetails?
     @State private var invoiceError: String?
+    @State private var addressError: String?
     @FocusState private var amountFocused: Bool
     @State private var note = ""
     @State private var maxFee = ""
@@ -39,9 +40,13 @@ struct SendView: View {
 
     private var normalizedDestination: String { PaymentRequestParser.normalizedDestination(from: destination) }
     private var isLightning: Bool { normalizedDestination.lowercased().hasPrefix("ln") }
+    private var hasValidAddress: Bool {
+        !isLightning && BitcoinAddress.check(normalizedDestination, network: store.network) == .valid
+    }
     private var requiresAmount: Bool { !isLightning || invoice?.amountSat == nil }
     private var canPrepare: Bool {
-        store.isReady && store.operatorAvailable && (!isLightning || (store.offchainAvailable && invoice != nil))
+        store.isReady && store.operatorAvailable &&
+            (isLightning ? store.offchainAvailable && invoice != nil : hasValidAddress)
     }
     private var maximumRequest: SendDraft? {
         guard canPrepare, sweepAll, requiresAmount, !normalizedDestination.isEmpty,
@@ -147,7 +152,7 @@ struct SendView: View {
             } message: {
                 Text("It may still complete. Check Activity and the recipient before starting a separate payment. The original reference stays in Recovery → Payment checks.")
             }
-            .task(id: normalizedDestination + ":" + store.network.rawValue) { await inspectInvoice() }
+            .task(id: normalizedDestination + ":" + store.network.rawValue) { await inspectDestination() }
             .task(id: maximumRequest) { await calculateMaximum() }
             .task(id: rateRequest) {
                 if rateRequest != nil { await loadRates() }
@@ -197,14 +202,15 @@ struct SendView: View {
                         Button("Paste") { destination = UIPasteboard.general.string ?? "" }
                     }
                 }
-                if let invoiceError {
-                    Text(PaymentFailure.message(invoiceError)).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                if let message = invoiceError.map(PaymentFailure.message) ?? addressError {
+                    Text(message).font(.footnote).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("send.invoiceError")
                 }
             }
             if let signedAmount = invoice?.amountSat {
                 WalletAmount(amount: signedAmount)
-            } else if !isLightning || invoice != nil {
+            } else if invoice != nil || hasValidAddress || normalizedDestination.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     if sweepAll {
                         if calculatingMaximum {
@@ -470,15 +476,24 @@ struct SendView: View {
         }
     }
 
-    private func inspectInvoice() async {
+    private func inspectDestination() async {
         invoice = nil
         invoiceError = nil
+        addressError = nil
         selectedCurrency = nil
         fiatDrafts = [:]
         rateChanged = false
-        guard isLightning else { return }
         let destination = normalizedDestination
         let network = store.network
+        guard isLightning else {
+            guard !destination.isEmpty,
+                  let message = BitcoinAddress.check(destination, network: network).message else { return }
+            // Wait for a pause so the error doesn't flash while an address is typed by hand.
+            do { try await Task.sleep(nanoseconds: 700_000_000) } catch { return }
+            guard destination == normalizedDestination && network == store.network else { return }
+            addressError = message
+            return
+        }
         do {
             try await Task.sleep(nanoseconds: 200_000_000)
             let decoded = try await store.decodeInvoice(destination)
