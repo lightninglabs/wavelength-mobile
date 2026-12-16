@@ -78,7 +78,7 @@ class WalletDesignParityTest {
     var reviewed: PrepareSendResult? = null
     compose.setContent {
       Page("Send") {
-        SendDraft(remember { TextFieldState("tb1fixture") }, remember { TextFieldState() }, WalletNetwork.SIGNET,
+        SendDraft(remember { TextFieldState(SIGNET_ADDRESS) }, remember { TextFieldState() }, WalletNetwork.SIGNET,
           remember { SendAmounts() }, { _, _ -> error("Expected on-chain destination") }, { quote }) { _, _, result, _ -> reviewed = result }
       }
     }
@@ -92,6 +92,19 @@ class WalletDesignParityTest {
     assertEquals(quote, reviewed)
     compose.onNodeWithText("Use available balance").performClick()
     compose.onNodeWithContentDescription("Amount (sats)").assertTextEquals("3000")
+  }
+
+  @Test fun invalidSendDestinationShowsAnInlineError() {
+    compose.setContent {
+      Page("Send") {
+        SendDraft(remember { TextFieldState("not an address") }, remember { TextFieldState() }, WalletNetwork.SIGNET,
+          remember { SendAmounts() }, { _, _ -> error("Expected on-chain destination") }, { error("No quote") }) { _, _, _, _ -> }
+      }
+    }
+    compose.waitUntil(5_000) { compose.onAllNodesWithTag("send.destinationError").fetchSemanticsNodes().isNotEmpty() }
+    compose.onNodeWithText("This isn’t a valid Bitcoin address or Lightning invoice.").assertIsDisplayed()
+    compose.onNodeWithContentDescription("Amount (sats)").assertDoesNotExist()
+    compose.onNodeWithText("Review").assertIsNotEnabled()
   }
 
   @Test fun refreshActionStaysVisibleWhenTheFundsListScrolls() {
@@ -237,3 +250,6 @@ class WalletDesignParityTest {
   }
 
 }
+
+// BIP-350 test vector.
+private const val SIGNET_ADDRESS = "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c"

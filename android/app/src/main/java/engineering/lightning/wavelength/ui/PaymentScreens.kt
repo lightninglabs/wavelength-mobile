@@ -11,6 +11,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.SolidColor
@@ -225,10 +226,18 @@ internal class SendAmounts {
   val dest = parsed.getOrNull()
   var details by remember(raw, network) { mutableStateOf<InvoiceDetails?>(null) }
   var failure by remember(raw, network) { mutableStateOf<String?>(null) }
+  val addressCheck = remember(dest, network) { dest?.takeUnless { it.lightning }?.let { BitcoinAddress.check(it.value, network) } }
+  val validAddress = addressCheck == BitcoinAddressCheck.Valid
   LaunchedEffect(raw, network) {
-    if (dest?.lightning == true) try { details = decode(dest.value, network.wire) }
-    catch (e: kotlinx.coroutines.CancellationException) { throw e }
-    catch (e: Exception) { failure = e.message }
+    if (dest?.lightning == true) {
+      try { details = decode(dest.value, network.wire) }
+      catch (e: kotlinx.coroutines.CancellationException) { throw e }
+      catch (e: Exception) { failure = e.message }
+    } else addressCheck?.message?.let {
+      // Wait for a pause so the error doesn't flash while an address is typed by hand.
+      delay(700)
+      failure = it
+    }
   }
   val decoded = details
   if (decoded == null) {
@@ -239,7 +248,8 @@ internal class SendAmounts {
       TextButton({ invoice.edit { replace(0, length, clipboard.getText()?.text.orEmpty()) } }) { Text("Paste") }
     }
     if (raw.isNotBlank()) (parsed.exceptionOrNull()?.message ?: failure)?.let {
-      Text(paymentFailure(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(paymentFailure(it), Modifier.testTag("send.destinationError"),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
   } else {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -252,7 +262,7 @@ internal class SendAmounts {
       }
     }
   }
-  val fixed = decoded?.amountSat ?: dest?.requestedSat
+  val fixed = decoded?.amountSat ?: dest?.requestedSat?.takeIf { validAddress }
   val canChooseCurrency = decoded != null && fixed == null && preferences.provider == RateProvider.YADIO
   val currency = if (canChooseCurrency) amounts.currencyOverride ?: preferences.effectiveCurrency else ReceiveCurrency.SATS
   val usesFiat = currency != ReceiveCurrency.SATS && !amounts.maximum
@@ -273,7 +283,7 @@ internal class SendAmounts {
     }
   }
   val entered = if (usesFiat) original?.let { rates?.satoshis(it) } else wholeSats(amounts.amount.text.toString())
-  val ready = dest != null && (!dest.lightning || decoded != null)
+  val ready = dest != null && (if (dest.lightning) decoded != null else validAddress)
   val maxFee = if (dest?.lightning != true || amounts.fee.text.isEmpty() || amounts.fee.text.toString() == "0") 0L else wholeSats(amounts.fee.text.toString())
   val terms = if (ready && amounts.maximum && fixed == null && maxFee != null)
     SendTerms(dest, 0, true, maxFee, note.text.toString().trim()) else null
@@ -289,7 +299,7 @@ internal class SendAmounts {
     catch (e: Exception) { quoteError = e.message ?: "Quote unavailable" }
   }
   if (fixed != null) Amount(fixed)
-  else if (dest?.lightning != true || decoded != null) {
+  else if (raw.isBlank() || validAddress || decoded != null) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
       if (!amounts.maximum) {
         AmountInput(field, currency = currency, enabled = !refreshingQuote, onCurrencySelected = if (canChooseCurrency) {
