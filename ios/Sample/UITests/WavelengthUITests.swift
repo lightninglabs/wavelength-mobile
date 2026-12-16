@@ -62,7 +62,9 @@ final class WavelengthUITests: XCTestCase {
         create.tap()
         XCTAssertTrue(app.buttons["Details"].waitForExistence(timeout: 45))
         XCTAssertFalse(app.staticTexts["receive.request"].exists)
-        app.buttons["receive.copy"].tap()
+        let copy = app.buttons["receive.copy"]
+        copy.tap()
+        XCTAssertEqual(copy.label, "Copied")
         app.buttons["Details"].tap()
 
         let request = app.staticTexts["receive.request"]
