@@ -293,10 +293,8 @@ struct ReceiveView: View {
     /// Copy and share the same complete payload encoded in the QR code.
     private var requestActions: some View {
         HStack(spacing: 12) {
-            Button { UIPasteboard.general.string = request } label: {
-                Label("Copy", systemImage: "doc.on.doc")
-            }
-            .accessibilityIdentifier("receive.copy")
+            CopyButton(value: request)
+                .accessibilityIdentifier("receive.copy")
             Button { showingShare = true } label: {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
