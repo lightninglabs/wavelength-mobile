@@ -572,8 +572,20 @@ private suspend fun loadFiatRates(currency: ReceiveCurrency): YadioRateTable? = 
   }
   val clipboard = LocalClipboardManager.current
   val context = LocalContext.current
+  var copied by remember(value) { mutableStateOf(false) }
+  LaunchedEffect(copied) {
+    if (copied) {
+      delay(1400)
+      copied = false
+    }
+  }
   Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-    Column(Modifier.weight(1f)) { WalletButton("Copy", secondary = true) { clipboard.setText(AnnotatedString(value)) } }
+    Column(Modifier.weight(1f)) {
+      WalletButton(if (copied) "Copied" else "Copy", secondary = true) {
+        clipboard.setText(AnnotatedString(value))
+        copied = true
+      }
+    }
     Column(Modifier.weight(1f)) { WalletButton("Share", secondary = true) {
       context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, value) }, null))
     } }
