@@ -14,16 +14,27 @@ final class WavelengthUITests: XCTestCase {
         let esploraURL = try XCTUnwrap(environment["WAVELENGTH_ESPLORA_URL"])
 
         let app = XCUIApplication()
+        // The app lock would ask for a passcode that a test can't enter.
+        app.launchArguments = ["-biometricUnlockEnabled", "NO"]
         app.launchEnvironment = [
             "WAVELENGTH_REGTEST": "1",
-            "WAVELENGTH_AUTOCREATE": "1",
             "WAVELENGTH_OPERATOR_ADDRESS": operatorAddress,
             "WAVELENGTH_SWAP_ADDRESS": swapAddress,
             "WAVELENGTH_ESPLORA_URL": esploraURL,
         ]
         app.launch()
 
+        // A fresh simulator goes through the normal setup.
         let receive = app.buttons["wallet.receive"]
+        let setup = app.buttons["Create wallet"]
+        if setup.waitForExistence(timeout: 10), !receive.exists {
+            setup.tap()
+            let acknowledgement = app.switches["I saved my recovery words"]
+            XCTAssertTrue(acknowledgement.waitForExistence(timeout: 20))
+            for _ in 0..<8 where !acknowledgement.isHittable { app.swipeUp() }
+            acknowledgement.tap()
+            app.buttons["backup.create"].tap()
+        }
         XCTAssertTrue(receive.waitForExistence(timeout: 30), "Wallet did not become ready")
         return app
     }
@@ -97,5 +108,86 @@ final class WavelengthUITests: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 30))
         entry.tap()
         XCTAssertTrue(app.navigationBars["Payment"].waitForExistence(timeout: 10))
+    }
+
+    /// Uses the app the way a user does: fund a wallet, upgrade, pay an ordinary
+    /// invoice, turn it off again. Another terminal funds the printed address
+    /// and keeps mining blocks.
+    func testPureLightningUpgradePayAndTurnOff() throws {
+        guard let invoice = environment["WAVELENGTH_UI_INVOICE"], !invoice.isEmpty else {
+            throw XCTSkip("Set WAVELENGTH_UI_INVOICE to an unpaid regtest invoice with a fixed amount")
+        }
+        continueAfterFailure = false
+        let app = try launchRegtestApp()
+        app.buttons["wallet.receive"].tap()
+        let onchain = app.buttons["On-chain"]
+        XCTAssertTrue(onchain.waitForExistence(timeout: 5))
+        onchain.tap()
+        app.buttons["receive.create"].tap()
+        let request = app.textViews["receive.request"]
+        XCTAssertTrue(request.waitForExistence(timeout: 20))
+        print("WAVELENGTH_FUND_THIS_ADDRESS=\(try XCTUnwrap(request.value as? String))")
+        app.buttons["Close"].tap()
+
+        // The upgrade button replaces the minimum once the funds confirm.
+        openPureLightning(app)
+        let upgrade = app.buttons["pureLightning.upgrade"]
+        XCTAssertTrue(upgrade.waitForExistence(timeout: 600), "No confirmed funds")
+        upgrade.tap()
+        XCTAssertTrue(app.switches["pureLightning.toggle"].waitForExistence(timeout: 30))
+        capture("regtest-setting-up")
+        XCTAssertTrue(app.staticTexts["Ready"].waitForExistence(timeout: 300), "Setup did not finish")
+        capture("regtest-ready")
+        leaveSettings(app)
+        capture("regtest-home")
+
+        app.buttons["wallet.send"].tap()
+        let destination = app.textFields["send.destination"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        destination.tap()
+        destination.typeText(invoice)
+        XCTAssertTrue(app.buttons["send.changeInvoice"].waitForExistence(timeout: 10))
+        app.buttons["send.review"].tap()
+        let confirm = app.buttons["send.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 30))
+        app.buttons["Details"].tap()
+        let network = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Pure Lightning")).firstMatch
+        XCTAssertTrue(network.waitForExistence(timeout: 5), "The payment must not use a swap")
+        capture("regtest-review")
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["Sent"].waitForExistence(timeout: 60))
+        capture("regtest-sent")
+        app.buttons["Done"].tap()
+
+        openPureLightning(app)
+        let toggle = app.switches["pureLightning.toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(app.staticTexts["Turning off"].waitForExistence(timeout: 30))
+        capture("regtest-turning-off")
+        XCTAssertTrue(upgrade.waitForExistence(timeout: 300), "The money did not come back")
+        leaveSettings(app)
+        capture("regtest-off")
+    }
+
+    private func openPureLightning(_ app: XCUIApplication) {
+        app.buttons["wallet.settings"].tap()
+        let row = app.buttons["settings.pureLightning"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        row.tap()
+    }
+
+    private func leaveSettings(_ app: XCUIApplication) {
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["wallet.send"].waitForExistence(timeout: 5))
+    }
+
+    private func capture(_ name: String) {
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
 }

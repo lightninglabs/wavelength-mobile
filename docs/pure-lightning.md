@@ -76,3 +76,26 @@ The fixtures show every state without a network.
 On iOS, start the app with `--pure-lightning-test <state>`, where the state is
 one from the table, `offer` or `low_balance`. `PureLightningUITests` walks
 through them and attaches a screenshot of each.
+
+### Against a live regtest
+
+`testPureLightningUpgradePayAndTurnOff` creates a wallet, waits for funds,
+upgrades, pays an invoice and turns it off again. It is skipped unless you pass
+the endpoints of a running operator, swap service and Esplora with channels
+turned on. Use the `http://` address of a REST gateway where the gRPC port needs
+a certificate. The operator must accept calls without a macaroon.
+
+1. Create an unpaid invoice of a few hundred sats on another Lightning node.
+2. Start the test. It prints `WAVELENGTH_FUND_THIS_ADDRESS=<address>`.
+3. Send at least 100,000 sats to the address, and keep mining a block every few
+   seconds until the test ends.
+
+```bash
+export WAVELENGTH_OPERATOR_ADDRESS=127.0.0.1:<port>
+export WAVELENGTH_SWAP_ADDRESS=127.0.0.1:<port>
+export WAVELENGTH_ESPLORA_URL=http://127.0.0.1:<port>
+export WAVELENGTH_UI_INVOICE=lnbcrt...
+make test-regtest TEST_ARGS=-only-testing:WavelengthUITests/WavelengthUITests/testPureLightningUpgradePayAndTurnOff
+```
+
+![Setting up, balance, review, sent, turning off and off](images/pure-lightning-ios-live.png)
