@@ -184,6 +184,18 @@ public actor WalletClient {
         try decode(await bg { try Bindings.balance() })
     }
 
+    /// Whether the wallet manages a channel, and what it is doing about it.
+    public func automaticChannel() async throws -> AutomaticChannelStatus {
+        try decode(await bg { try Bindings.automaticChannel() })
+    }
+
+    /// Turn the managed channel on or off. The wallet stores the choice and
+    /// works in the background, so the result shows only the start.
+    public func setAutomaticChannel(_ enabled: Bool) async throws -> AutomaticChannelStatus {
+        let body = try JSONSerialization.data(withJSONObject: ["Enabled": enabled])
+        return try decode(await bg { try Bindings.setAutomaticChannel(body) })
+    }
+
     /// Generate private recovery words without initializing a wallet. Back up
     /// the result before passing those exact words to `createWallet`.
     public func generateSeed() async throws -> [String] {

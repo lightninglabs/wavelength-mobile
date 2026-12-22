@@ -102,6 +102,16 @@ enum Bindings {
         return try unwrap(MobileBalance(&err), err)
     }
 
+    static func automaticChannel() throws -> Data {
+        var err: NSError?
+        return try unwrap(MobileAutomaticChannel(&err), err)
+    }
+
+    static func setAutomaticChannel(_ req: Data) throws -> Data {
+        var err: NSError?
+        return try unwrap(MobileSetAutomaticChannel(req, &err), err)
+    }
+
     static func generateSeed() throws -> Data {
         var err: NSError?
         return try unwrap(MobileGenerateSeed(Data("{}".utf8), &err), err)
@@ -272,6 +282,8 @@ enum Bindings {
     static func getInfo() throws -> Data { throw missing() }
     static func status() throws -> Data { throw missing() }
     static func balance() throws -> Data { throw missing() }
+    static func automaticChannel() throws -> Data { throw missing() }
+    static func setAutomaticChannel(_ req: Data) throws -> Data { throw missing() }
     static func generateSeed() throws -> Data { throw missing() }
     static func createWallet(_ req: Data) throws -> Data { throw missing() }
     static func unlockWallet(_ req: Data) throws -> Data { throw missing() }
