@@ -205,7 +205,7 @@ import kotlin.math.abs
       item(key = "wallet.activity") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           Text("Activity", Modifier.semantics { heading() }, fontSize = 24.sp, fontWeight = FontWeight.Medium)
-          TextButton({ scope.launch { session.refresh() } }) { Text("Refresh") }
+          TextButton({ scope.launch { session.refresh() } }) { Text("Reload") }
         }
       }
       state.refreshAmountSat?.let { amount ->
