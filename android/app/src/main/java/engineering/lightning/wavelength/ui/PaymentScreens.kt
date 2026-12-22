@@ -187,6 +187,8 @@ private fun kotlinx.coroutines.CoroutineScope.launchRefresh(session: WalletSessi
           else -> "Lightning"
         })
       }
+      if (quote.rail == "onchain") Text("Goes out in the next round, then confirms on-chain.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       if (quote.warning.isNotEmpty()) Text(quote.warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       WalletButton(if (payment.busy) "Sending…" else "Confirm", !payment.busy) { session.payments.send() }
       TextButton({ session.payments.clearPresentation() }, enabled = !payment.busy) { Text("Edit") }

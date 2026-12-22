@@ -367,6 +367,11 @@ struct SendView: View {
                 if !note.isEmpty { ValueRow(label: "Note", value: note) }
             }.padding(.top, 16)
         }
+        if prepared.rail == "onchain" {
+            Text("Goes out in the next round, then confirms on-chain.")
+                .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                .accessibilityIdentifier("send.onchainTiming")
+        }
         if !prepared.warning.isEmpty {
             Text(prepared.warning).font(.footnote).foregroundStyle(WalletTheme.secondary)
         }
