@@ -878,8 +878,9 @@ final class WalletStore: ObservableObject {
     /// Present a ready wallet with the given activity and no daemon behind it.
     func showFixture(activity: String) {
         phase = .ready
-        guard let page = try? JSONDecoder().decode(ActivityList.self, from: Data(activity.utf8)) else { return }
-        try? history.append(page, requested: .first)
+        // A broken fixture must fail, not show an empty wallet.
+        let page = try! JSONDecoder().decode(ActivityList.self, from: Data(activity.utf8))
+        try! history.append(page, requested: .first)
     }
     #endif
 
