@@ -251,6 +251,10 @@ struct SendView: View {
                     }
                 }.padding(.top, 18)
             }
+            if let limitNote {
+                Text(limitNote).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    .accessibilityIdentifier("send.limitNote")
+            }
             if !store.operatorAvailable || (isLightning && !store.offchainAvailable) {
                 Text("Configure a connection in Settings.").foregroundStyle(WalletTheme.secondary)
             }
@@ -263,6 +267,12 @@ struct SendView: View {
                       (requiresAmount && !sweepAll && (enteredAmount == nil || (currency != .sats && loadingRate))))
             .accessibilityIdentifier("send.review")
         }
+    }
+
+    private var limitNote: String? {
+        guard !sweepAll, !normalizedDestination.isEmpty else { return nil }
+        return store.pureLightning.limitNote(amountSat: invoice?.amountSat ?? enteredAmount,
+                                             onChain: !isLightning, balance: store.balance)
     }
 
     private var amountEditor: some View {
@@ -363,7 +373,7 @@ struct SendView: View {
         DisclosureGroup("Details", isExpanded: $showDetails) {
             VStack(alignment: .leading, spacing: 16) {
                 ValueRow(label: "Destination", value: prepared.destinationSummary, copyable: true)
-                ValueRow(label: "Network", value: prepared.rail)
+                ValueRow(label: "Network", value: prepared.rail == "channel" ? "Pure Lightning" : prepared.rail)
                 if !note.isEmpty { ValueRow(label: "Note", value: note) }
             }.padding(.top, 16)
         }
