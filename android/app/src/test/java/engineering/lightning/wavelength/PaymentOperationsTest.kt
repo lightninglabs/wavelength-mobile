@@ -261,4 +261,27 @@ class PaymentOperationsTest {
     payments.prepare("lightning:LNBC1EXAMPLE", ""); runCurrent()
     assertEquals(quote, payments.state.value.quote)
   }
+
+  @Test fun onlyAnAcceptedPaymentThatUsedCreditReportsIt() = runTest {
+    val gateway = Gateway(); var used = 0
+    val payments = PaymentOperations(backgroundScope, gateway, Journal(), { true }, {}, onCreditUsed = { used++ })
+    payments.prepare("lntbs1example", ""); runCurrent()
+    payments.send(); runCurrent()
+    assertEquals(0, used)
+
+    gateway.prepared = quote.copy(creditPreview = CreditPreview(arkFundingSat = 1_000))
+    payments.prepare("lntbs1example", ""); runCurrent()
+    payments.send(); runCurrent()
+    assertEquals("A preview without credit is an ordinary payment", 0, used)
+
+    gateway.prepared = quote.copy(creditPreview = CreditPreview(creditAppliedSat = 1_000))
+    payments.prepare("lntbs1example", ""); runCurrent()
+    payments.send(); runCurrent()
+    assertEquals(1, used)
+
+    gateway.lostResponse = true
+    payments.prepare("lntbs1example", ""); runCurrent()
+    payments.send(); runCurrent()
+    assertEquals(1, used)
+  }
 }
