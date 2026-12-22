@@ -27,6 +27,8 @@ data class WalletConfig(
 
   @SerialName("debug_level") val debugLevel: String? = null,
   @SerialName("host_driven_ingress") val hostDrivenIngress: Boolean = false,
+  /** Makes channels possible. None opens until the user turns them on. */
+  @SerialName("ark_channels_enabled") val arkChannelsEnabled: Boolean = false,
   @SerialName("durable_round_runtime") val durableRoundRuntime: Boolean = true,
   @SerialName("diagnostic_logs") val diagnosticLogs: Boolean = true,
   @SerialName("allow_mainnet") val allowMainnet: Boolean? = null,

@@ -37,4 +37,27 @@ class ModelsTest {
     val result = json.decodeFromString<ListResult>("""{"Activity":{"Entries":null}}""")
     assertEquals(emptyList<Entry>(), result.activity?.entries)
   }
+
+  @Test fun automaticChannelStatusDecodesAndTreatsNewerStatesAsWorkInProgress() {
+    val decoder = WalletClient.DEFAULT_JSON
+    val ready = decoder.decodeFromString<AutomaticChannelStatus>("""{"Available":true,"Enabled":true,
+      "State":"ready","RequiredBalanceSat":42000,"BlocksUntilOnChain":1008,"LastError":""}""")
+    assertEquals(AutomaticChannelStatus(true, true, AutomaticChannelStatus.State.READY, 42_000, 1_008), ready)
+    val newer = decoder.decodeFromString<AutomaticChannelStatus>("""{"Enabled":true,"State":"splicing"}""")
+    assertEquals(AutomaticChannelStatus.State.SETTING_UP, newer.state)
+  }
+
+  @Test fun channelMoneyStaysInTheTotal() {
+    val before = json.decodeFromString<Balance>("""{"ConfirmedSat":84250}""")
+    val ready = json.decodeFromString<Balance>("""{"ConfirmedSat":43250,"ChannelSat":41000,"ChannelSpendableSat":39000}""")
+    assertEquals(before.totalSat, ready.totalSat)
+    assertEquals(0, ready.pendingSat)
+
+    val unreadable = Balance(confirmedSat = 44_000, channelIncomplete = true)
+    val kept = unreadable.keepingChannel(ready)
+    assertEquals("New funds count, and the channel money does not vanish", 85_000, kept.totalSat)
+    assertEquals(0, kept.channelSpendableSat)
+    assertEquals(44_000, unreadable.keepingChannel(null).totalSat)
+    assertEquals("A closed channel leaves the total", 84_250, before.keepingChannel(ready).totalSat)
+  }
 }

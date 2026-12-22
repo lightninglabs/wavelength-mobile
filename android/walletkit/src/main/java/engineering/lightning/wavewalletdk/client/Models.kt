@@ -47,7 +47,58 @@ data class Balance(
   @SerialName("PendingOutSat") val pendingOutSat: Long = 0,
   @SerialName("CreditAvailableSat") val creditAvailableSat: Long = 0,
   @SerialName("CreditReservedSat") val creditReservedSat: Long = 0,
-)
+  /** The wallet's own money in Ark channels. It is not part of [confirmedSat]. */
+  @SerialName("ChannelSat") val channelSat: Long = 0,
+  /** The part of [channelSat] that can be sent over Lightning now. */
+  @SerialName("ChannelSpendableSat") val channelSpendableSat: Long = 0,
+  /** Set while a channel could not be read, so [channelSat] is too low. */
+  @SerialName("ChannelIncomplete") val channelIncomplete: Boolean = false,
+) {
+  /** Money on its way in or out. */
+  val pendingSat get() = pendingInSat + pendingOutSat
+  /** Everything the user owns in this wallet, provider credit aside. */
+  val totalSat get() = confirmedSat + pendingSat + channelSat
+
+  /**
+   * Keep the last known channel money while a channel cannot be read, so the
+   * total does not drop for a moment. Everything else stays current. The total
+   * can be too high until the next complete read.
+   */
+  fun keepingChannel(last: Balance?): Balance =
+    if (!channelIncomplete || last == null) this
+    else copy(channelSat = maxOf(channelSat, last.channelSat), channelSpendableSat = 0)
+}
+
+/** What the wallet does about the channel it manages for the user. */
+@Serializable
+data class AutomaticChannelStatus(
+  /** Whether this wallet and its swap service support channels. */
+  @SerialName("Available") val available: Boolean = false,
+  @SerialName("Enabled") val enabled: Boolean = false,
+  // A newer SDK may report more steps. All of them are work in progress, and
+  // the JSON decoder falls back to this default for a name it does not know.
+  @SerialName("State") val state: State = State.SETTING_UP,
+  /** The smallest balance that opens a channel. */
+  @SerialName("RequiredBalanceSat") val requiredBalanceSat: Long = 0,
+  /** Blocks until an open channel is published on chain, or zero without one. */
+  @SerialName("BlocksUntilOnChain") val blocksUntilOnChain: Long = 0,
+  /** Explains [State.RETRYING]. For support, not for display. */
+  @SerialName("LastError") val lastError: String = "",
+) {
+  @Serializable
+  enum class State {
+    @SerialName("off") OFF,
+    @SerialName("needs_balance") NEEDS_BALANCE,
+    @SerialName("waiting_for_funds") WAITING_FOR_FUNDS,
+    @SerialName("waiting_for_refresh") WAITING_FOR_REFRESH,
+    @SerialName("setting_up") SETTING_UP,
+    @SerialName("ready") READY,
+    @SerialName("refreshing") REFRESHING,
+    @SerialName("moving_on_chain") MOVING_ON_CHAIN,
+    @SerialName("turning_off") TURNING_OFF,
+    @SerialName("retrying") RETRYING,
+  }
+}
 
 /** Wallet readiness + pending activity (`status`). */
 @Serializable
@@ -285,7 +336,10 @@ data class CreditPreview(
   @SerialName("CreditShortfallSat") val creditShortfallSat: Long = 0,
   @SerialName("CreditTopupSat") val creditTopupSat: Long = 0,
   @SerialName("ArkFundingSat") val arkFundingSat: Long = 0,
-)
+) {
+  /** The swap service can also report a payment that needs no credit. */
+  val usesCredit get() = creditAppliedSat > 0 || creditTopupSat > 0
+}
 
 
 @Serializable data class ExitFeeEstimate(
