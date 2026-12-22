@@ -31,6 +31,7 @@ final class WalletStore: ObservableObject {
     @Published private(set) var phase: WalletPhase = .idle
     @Published private(set) var info: Info?
     @Published private(set) var balance: Balance?
+    @Published private(set) var pureLightning = PureLightning()
     @Published private(set) var history = ActivityHistory()
     var homeActivityAnchor: String?
     private var operationActivity: [Entry] = []
@@ -95,6 +96,14 @@ final class WalletStore: ObservableObject {
     private let activityEvidence: () async throws -> [Entry]
     private let submitRefresh: ([String]) async throws -> RefreshResult
     private let observeRefresh: ([String]) async throws -> RefreshObservation
+    private let readBalance: () async throws -> Balance
+    private let readAutomaticChannel: () async throws -> AutomaticChannelStatus
+    private let submitAutomaticChannel: (Bool) async throws -> AutomaticChannelStatus
+    private var readingPureLightning = false
+    /// Counts changes to the setting. A status read that overlaps one is stale.
+    private var pureLightningChanges = 0
+    private var pureLightningReadAt = 0
+    private let updateRefreshReminder: (AutomaticChannelStatus?, WalletNetwork) -> Void
     private let dataRoot: URL?
     private let defaults: UserDefaults
     private var refreshTask: Task<Void, Never>?
@@ -122,7 +131,11 @@ final class WalletStore: ObservableObject {
          submitRefresh: (([String]) async throws -> RefreshResult)? = nil,
          observeRefresh: (([String]) async throws -> RefreshObservation)? = nil,
          readUnilateralPlan: (([String], UnilateralExitOptions) async throws -> ExitPlan)? = nil,
-         submitUnilateralExit: ((String, UnilateralExitOptions) async throws -> ExitResult)? = nil) {
+         submitUnilateralExit: ((String, UnilateralExitOptions) async throws -> ExitResult)? = nil,
+         readBalance: (() async throws -> Balance)? = nil,
+         readAutomaticChannel: (() async throws -> AutomaticChannelStatus)? = nil,
+         submitAutomaticChannel: ((Bool) async throws -> AutomaticChannelStatus)? = nil,
+         updateRefreshReminder: @escaping (AutomaticChannelStatus?, WalletNetwork) -> Void = RefreshReminder.update) {
         self.defaults = defaults
         self.client = client
         self.startClient = startClient ?? { try await client.start($0) }
@@ -144,6 +157,10 @@ final class WalletStore: ObservableObject {
         }
         self.submitRefresh = submitRefresh ?? { try await client.refreshFunds(outpoints: $0, dryRun: false) }
         self.observeRefresh = observeRefresh ?? { try await client.observeRefresh(outpoints: $0) }
+        self.readBalance = readBalance ?? { try await client.balance() }
+        self.readAutomaticChannel = readAutomaticChannel ?? { try await client.automaticChannel() }
+        self.submitAutomaticChannel = submitAutomaticChannel ?? { try await client.setAutomaticChannel($0) }
+        self.updateRefreshReminder = updateRefreshReminder
         self.dataRoot = dataRoot
         self.authenticate = authenticate
         self.waitForForeground = waitForForeground
@@ -260,6 +277,7 @@ final class WalletStore: ObservableObject {
         managedKeyUnavailable = false
         info = nil
         balance = nil
+        pureLightning.status = nil
         operationActivity = []
         history = ActivityHistory()
         homeActivityAnchor = nil
@@ -486,6 +504,8 @@ final class WalletStore: ObservableObject {
                 if nextInfo.walletState == .ready {
                     async let balanceRefresh: Void = refreshBalanceSnapshot()
                     async let operationCheck: Void = checkRefreshStatus()
+                    // This one may ask the swap service. Nothing waits for it.
+                    Task { await refreshPureLightning() }
                     _ = await (balanceRefresh, operationCheck)
                     await refreshMaintenanceState()
                 }
@@ -553,6 +573,7 @@ final class WalletStore: ObservableObject {
         do {
             let result = try await client.send(quote.sendIntentID)
             clearPendingDispatch()
+            if quote.creditPreview?.usesCredit == true { offerPureLightning() }
             // Show the authoritative result while independent snapshots catch up.
             Task { await refresh() }
             return result
@@ -804,9 +825,69 @@ final class WalletStore: ObservableObject {
         history.isLoading = false
     }
 
-    private func refreshBalanceSnapshot() async {
-        guard let snapshot = try? await client.balance() else { return }
-        balance = snapshot
+    func refreshBalanceSnapshot() async {
+        guard let snapshot = try? await readBalance() else { return }
+        balance = snapshot.keepingChannel(from: balance)
+    }
+
+    /// Read the state while the setting is on. While it is off, one answer is
+    /// enough until `again`: it asks the swap service whether to offer the setting.
+    func refreshPureLightning(again: Bool = false) async {
+        if !again, pureLightningReadAt == pureLightningChanges,
+           let status = pureLightning.status, !status.enabled, status.state == .off { return }
+        guard !readingPureLightning else { return }
+        readingPureLightning = true
+        defer { readingPureLightning = false }
+        let currentGeneration = generation
+        let changes = pureLightningChanges
+        guard let status = try? await readAutomaticChannel(), currentGeneration == generation,
+              changes == pureLightningChanges else { return }
+        pureLightningReadAt = changes
+        applyPureLightning(status)
+    }
+
+    func setPureLightning(_ enabled: Bool) async throws {
+        try await beginStateCreatingCall()
+        defer { endStateCreatingCall() }
+        let currentGeneration = generation
+        // The wallet can store the choice and still fail to answer. Counting
+        // the change makes the next read ask again.
+        pureLightningChanges += 1
+        defer { pureLightningChanges += 1 }
+        let status = try await submitAutomaticChannel(enabled)
+        guard currentGeneration == generation else { return }
+        applyPureLightning(status)
+        if enabled { saveOffer(.dismissed) }
+    }
+
+    private func applyPureLightning(_ status: AutomaticChannelStatus) {
+        // The height changes with every block. Replace the reminder only then.
+        if status.blocksUntilOnChain != pureLightning.status?.blocksUntilOnChain {
+            updateRefreshReminder(status, network)
+        }
+        if pureLightning.status != status { pureLightning.status = status }
+    }
+
+    /// A payment that needed provider credit is the moment the upgrade helps.
+    func offerPureLightning() {
+        guard pureLightning.offer == .none else { return }
+        saveOffer(.useful)
+    }
+
+    #if DEBUG
+    /// Present a ready wallet with the given activity and no daemon behind it.
+    func showFixture(activity: String) {
+        phase = .ready
+        guard let page = try? JSONDecoder().decode(ActivityList.self, from: Data(activity.utf8)) else { return }
+        try? history.append(page, requested: .first)
+    }
+    #endif
+
+    func dismissPureLightningOffer() { saveOffer(.dismissed) }
+
+    private func saveOffer(_ offer: PureLightning.Offer) {
+        pureLightning.offer = offer
+        defaults.set(offer.rawValue, forKey: preferenceKey("pureLightningOffer"))
     }
 
     private enum HistoryRead {
@@ -1598,6 +1679,8 @@ final class WalletStore: ObservableObject {
             ?? SendCreditDefaults.maxCreditSat
         maxCreditTopupSat = UInt64(defaults.string(forKey: preferenceKey("maxCreditTopup")) ?? "")
             ?? SendCreditDefaults.maxCreditTopupSat
+        pureLightning = PureLightning(offer: defaults.string(forKey: preferenceKey("pureLightningOffer"))
+            .flatMap(PureLightning.Offer.init) ?? .none)
         pendingDispatch = defaults.data(forKey: preferenceKey("pendingDispatch")).flatMap {
             try? JSONDecoder().decode(PendingDispatch.self, from: $0)
         }
@@ -1897,6 +1980,7 @@ final class WalletStore: ObservableObject {
         )
         config.durableRoundRuntime = true
         config.hostDrivenIngress = true
+        config.arkChannelsEnabled = true
         config.diagnosticLogs = true
         config.debugLevel = DiagnosticCaptureLevel.saved(in: defaults).rawValue
         let diagnosticDirectory = directory.appendingPathComponent("diagnostics", isDirectory: true)

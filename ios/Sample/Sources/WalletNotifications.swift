@@ -134,6 +134,10 @@ final class WalletNotifications: ObservableObject {
         self.prepareWork = prepareWork
     }
 
+    /// The reminder works without the relay, so it needs only the system's
+    /// permission. A refusal costs the reminder and nothing else.
+    func requestReminderPermission() async { _ = try? await authorize() }
+
     var diagnosticNetwork: String? { store?.network.rawValue }
 
     var enabled: Bool {
