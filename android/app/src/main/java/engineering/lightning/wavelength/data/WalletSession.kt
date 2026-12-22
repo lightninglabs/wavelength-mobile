@@ -361,6 +361,8 @@ class WalletSession(private val context: Context) {
     if (status.blocksUntilOnChain != current.pureLightning.status?.blocksUntilOnChain)
       RefreshReminder.update(context, current.network, status)
     mutable.update { it.copy(pureLightning = it.pureLightning.copy(status = status)) }
+    if (status.state == AutomaticChannelStatus.State.READY && current.pureLightning.offer != PureLightningOffer.SETTLED)
+      saveOffer(PureLightningOffer.SETTLED)
   }
 
   /** A payment that needed provider credit is the moment the upgrade helps. */

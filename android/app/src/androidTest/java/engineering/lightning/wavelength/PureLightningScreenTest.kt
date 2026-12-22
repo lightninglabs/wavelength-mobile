@@ -24,7 +24,7 @@ class PureLightningScreenTest {
   @get:Rule val compose = createComposeRule()
 
   private fun status(state: State, enabled: Boolean = true) =
-    AutomaticChannelStatus(available = true, enabled = enabled, state = state, requiredBalanceSat = 42_000,
+    AutomaticChannelStatus(available = true, enabled = enabled, state = state, requiredBalanceSat = 21_000,
       lastError = if (state == State.RETRYING) "open channel: connection lost" else "")
 
   private fun capture(name: String) {
@@ -36,7 +36,7 @@ class PureLightningScreenTest {
     }
   }
 
-  private val split = Balance(confirmedSat = 43_250, channelSat = 41_000)
+  private val inUse = Balance(channelSat = 84_250)
   private val whole = Balance(confirmedSat = 84_250)
   private val payments = ActivityHistoryState(loaded = true, entries = listOf(
     Entry(id = "c", kind = "send", status = "complete", note = "Coffee", amountSat = -420, createdAt = "2026-12-22T09:12:00Z"),
@@ -57,19 +57,18 @@ class PureLightningScreenTest {
     pureLightning = PureLightning(status(state, enabled), offer))
 
   @Test fun homeKeepsTheTotalAndNamesOnlyWhatIsNotSettled() {
-    home(wallet(State.READY, split)) { wallet ->
+    home(wallet(State.READY, inUse)) { wallet ->
       compose.onNodeWithText("84,250").assertIsDisplayed()
       compose.onNodeWithTag("wallet.pure-lightning").assertDoesNotExist()
       compose.onNodeWithText("Reload").assertExists()
       capture("ready")
 
-      compose.runOnIdle { wallet.value = wallet(State.REFRESHING, split) }
+      compose.runOnIdle { wallet.value = wallet(State.REFRESHING, inUse) }
       compose.onNodeWithText("84,250").assertIsDisplayed()
-      compose.onNodeWithText("41,000 sats refreshing").assertIsDisplayed()
-      capture("refreshing")
+      compose.onNodeWithTag("wallet.pure-lightning").assertDoesNotExist()
 
-      compose.runOnIdle { wallet.value = wallet(State.MOVING_ON_CHAIN, split) }
-      compose.onNodeWithText("Part of your balance is moving on-chain").assertIsDisplayed()
+      compose.runOnIdle { wallet.value = wallet(State.MOVING_ON_CHAIN, inUse) }
+      compose.onNodeWithText("Your balance is moving on-chain").assertIsDisplayed()
       capture("moving-on-chain")
 
       compose.runOnIdle { wallet.value = wallet(State.WAITING_FOR_FUNDS, Balance(pendingInSat = 84_250)) }
@@ -78,9 +77,6 @@ class PureLightningScreenTest {
 
       compose.runOnIdle { wallet.value = wallet(State.WAITING_FOR_REFRESH, whole) }
       compose.onNodeWithText("Starts after your balance refreshes").assertExists()
-
-      compose.runOnIdle { wallet.value = wallet(State.RETRYING, split) }
-      compose.onNodeWithText("41,000 sats refreshing").assertIsDisplayed()
 
       compose.runOnIdle { wallet.value = wallet(State.SETTING_UP, whole) }
       compose.onNodeWithText("Setting up").assertExists()
@@ -120,13 +116,16 @@ class PureLightningScreenTest {
     val feature = mutableStateOf(PureLightning(status(State.READY)))
     val requests = mutableListOf<Boolean>()
     var fails = true
-    screen(feature, split) {
+    screen(feature, inUse) {
       requests += it
       if (fails) error("Wallet is busy.")
       feature.value = PureLightning(status(State.TURNING_OFF, enabled = false))
     }
     compose.onNodeWithText("Ready").assertIsDisplayed()
     capture("setting")
+    compose.runOnIdle { feature.value = PureLightning(status(State.REFRESHING)) }
+    compose.onNodeWithText("Your balance is refreshing").assertIsDisplayed()
+    capture("refreshing")
     compose.onNode(isToggleable()).performClick()
     compose.onNodeWithText("Wallet is busy.").assertIsDisplayed()
     compose.onNode(isToggleable()).assertIsOn()
@@ -141,11 +140,11 @@ class PureLightningScreenTest {
   @Test fun lowBalanceNamesTheMinimumAndOffersNoUpgrade() {
     val feature = mutableStateOf(PureLightning(status(State.NEEDS_BALANCE)))
     screen(feature, Balance(confirmedSat = 8_400)) {}
-    compose.onNodeWithText("Starts when your balance reaches 42,000 sats").assertIsDisplayed()
+    compose.onNodeWithText("Starts when your balance reaches 21,000 sats").assertIsDisplayed()
 
     compose.runOnIdle { feature.value = PureLightning(status(State.OFF, enabled = false)) }
     compose.onNodeWithText("You need a little more balance").assertIsDisplayed()
-    compose.onNodeWithText("Pure Lightning needs at least 42,000 sats in your wallet.").assertIsDisplayed()
+    compose.onNodeWithText("Pure Lightning needs at least 21,000 sats in your wallet.").assertIsDisplayed()
     compose.onNodeWithText("Upgrade").assertDoesNotExist()
     capture("low-balance")
   }

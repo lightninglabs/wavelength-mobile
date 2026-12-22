@@ -17,8 +17,8 @@ import engineering.lightning.wavewalletdk.client.AutomaticChannelStatus
 import java.util.concurrent.TimeUnit
 
 /**
- * A local reminder for a phone that stays off for too long. Opening the app is
- * all it takes: the wallet then refreshes on its own.
+ * A local reminder for a phone that could not refresh in the background.
+ * Opening the app is all it takes: the wallet then refreshes on its own.
  */
 object RefreshReminder {
   /**
@@ -49,12 +49,12 @@ object RefreshReminder {
     if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
     if (Build.VERSION.SDK_INT >= 26) context.getSystemService(NotificationManager::class.java).createNotificationChannel(
       NotificationChannel(CHANNEL, "Refresh reminders", NotificationManager.IMPORTANCE_DEFAULT)
-        .apply { description = "Reminds you to open Wavelength before part of your balance moves on-chain" })
+        .apply { description = "Reminds you to open Wavelength before your balance moves on-chain" })
     val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java)
       .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE)
     // The lock screen shows this, so it names no amount. The app may show
     // another wallet by then, so it names the one to open.
-    val text = "Open your ${WalletNetwork.fromWire(network).title} wallet to refresh part of your balance. Otherwise it moves on-chain."
+    val text = "Open your ${WalletNetwork.fromWire(network).title} wallet to refresh your balance. Otherwise it moves on-chain."
     NotificationManagerCompat.from(context).notify("refresh-reminder.$network", 0,
       NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification_wave)
         .setContentTitle("Refresh your balance").setContentText(text)

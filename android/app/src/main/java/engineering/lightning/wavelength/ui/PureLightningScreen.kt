@@ -11,7 +11,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -65,7 +64,7 @@ import kotlinx.coroutines.launch
       feature.on || feature.turningOff -> {
         WalletToggle("Pure Lightning", feature.on, !changing, submit)
         HorizontalDivider()
-        if (feature.row(balance) == PureLightningRow.Failed) {
+        if (feature.failedToStart(balance)) {
           Title("Pure Lightning isn’t set up")
           Text("Setup didn’t finish. Your balance hasn’t changed.")
           Detail("You can still send and receive as usual.")
@@ -75,29 +74,23 @@ import kotlinx.coroutines.launch
           WalletButton("Try again", !changing) { submit(true) }
         } else {
           StatusLine(statusText(feature), status?.state !in Settled)
-          Detail(SmallUseCost)
         }
       }
-      status != null && balance != null && balance.confirmedSat < status.requiredBalanceSat -> {
+      status != null && balance != null && feature.needsMoreBalance(balance) -> {
         Title("You need a little more balance")
         Text("Pure Lightning needs at least ${sats(status.requiredBalanceSat)} in your wallet.")
-        SettingsValue("Your balance", sats(balance.confirmedSat))
+        SettingsValue("Your balance", sats(balance.totalSat))
         Detail("You can still send and receive as usual.")
       }
       else -> {
         Title("Send small amounts without provider credit")
-        Detail("Up to half of your balance is set up for Lightning. It still counts as your balance. You can keep using your wallet while it sets up.")
-        Detail(SmallUseCost)
+        Detail("You keep one balance and can still send all of it. You can keep using your wallet while this sets up.")
         WalletButton("Upgrade", !changing && status != null) { submit(true) }
       }
     }
     error?.let { Detail(it) }
   }
 }
-
-/** The provider can't hold less than 1,000 sats, so the wallet rounds up a smaller share when it takes the rest back. */
-private const val SmallUseCost =
-  "If you use it but send less than 1,000 sats before a refresh or before you turn it off, you pay the difference."
 
 /** States that need no progress indicator: done, or waiting for something else. */
 private val Settled = setOf(State.READY, State.WAITING_FOR_FUNDS, State.WAITING_FOR_REFRESH, State.NEEDS_BALANCE)
@@ -108,9 +101,10 @@ private fun statusText(feature: PureLightning) = when (feature.status?.state) {
   State.WAITING_FOR_REFRESH -> "Starts after your balance refreshes"
   State.NEEDS_BALANCE -> "Starts when your balance reaches ${sats(feature.status.requiredBalanceSat)}"
   State.REFRESHING, State.RETRYING -> if (feature.turningOff) "Turning off" else "Your balance is refreshing"
-  State.MOVING_ON_CHAIN -> "Part of your balance is moving on-chain"
+  State.MOVING_ON_CHAIN -> "Your balance is moving on-chain"
   State.TURNING_OFF -> "Turning off"
-  State.OFF, State.SETTING_UP, null -> "Setting up"
+  State.SETTING_UP -> if (feature.offer == PureLightningOffer.SETTLED) "Your balance is refreshing" else "Setting up"
+  State.OFF, null -> "Setting up"
 }
 
 @Composable private fun Title(text: String) =
@@ -126,7 +120,7 @@ private fun statusText(feature: PureLightning) = when (feature.status?.state) {
     TextButton(dismiss) { Text("Not now", color = MaterialTheme.colorScheme.onSurfaceVariant) }
   }
 
-/** Says what the wallet is doing while Pure Lightning is not simply working. */
+/** Says what Pure Lightning is doing until it works, or that money moves on-chain. */
 @Composable internal fun PureLightningHomeRow(row: PureLightningRow, open: () -> Unit) {
   @Composable fun line(title: String, icon: ImageVector, status: String, pending: Boolean = false, amount: Long = 0) =
     Column(Modifier.testTag("wallet.pure-lightning").clickable(onClick = open)) {
@@ -146,8 +140,6 @@ private fun statusText(feature: PureLightning) = when (feature.status?.state) {
     PureLightningRow.SettingUp -> line("Pure Lightning", Icons.Outlined.Bolt, "Setting up", pending = true)
     is PureLightningRow.Waiting -> line("Pure Lightning", Icons.Outlined.Bolt, row.reason)
     PureLightningRow.Failed -> line("Pure Lightning", Icons.Outlined.Bolt, "Isn’t set up")
-    is PureLightningRow.Refreshing ->
-      line("Refresh", Icons.Outlined.Refresh, "In progress", pending = true, amount = row.amountSat)
     is PureLightningRow.MovingOnChain ->
       line("Moving on-chain", Icons.Outlined.Link, "In progress", pending = true, amount = row.amountSat)
   }
