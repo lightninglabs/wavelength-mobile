@@ -159,6 +159,10 @@ import kotlin.math.abs
       }
       WalletScreen.EXIT -> { CooperativeExitScreen(session, state.network, page); return@Scaffold }
       WalletScreen.SECURITY -> { SecurityScreen(session, state, page, authenticate); return@Scaffold }
+      WalletScreen.PURE_LIGHTNING -> {
+        PureLightningScreen(state.pureLightning, state.balance, page, session::setPureLightning)
+        return@Scaffold
+      }
       WalletScreen.CREDIT -> { CreditScreen(state, page); return@Scaffold }
       WalletScreen.CONNECTION -> { ConnectionScreen(session, state, page); return@Scaffold }
       WalletScreen.ACTIVITY -> {
@@ -182,9 +186,9 @@ import kotlin.math.abs
         val balance = state.balance
         if (balance == null) CircularProgressIndicator(Modifier.padding(vertical = 20.dp).size(24.dp), strokeWidth = 2.dp)
         else {
-          Amount(balance.confirmedSat + balance.pendingInSat + balance.pendingOutSat)
-          if (balance.pendingInSat + balance.pendingOutSat > 0) Text("${sats(balance.pendingInSat + balance.pendingOutSat)} pending",
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Amount(balance.totalSat)
+          if (balance.pendingSat > 0) Text("${sats(balance.pendingSat)} pending", color = MaterialTheme.colorScheme.onSurfaceVariant)
+          state.pureLightning.balanceNote(balance)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Spacer(Modifier.height(24.dp))
       }
@@ -202,11 +206,24 @@ import kotlin.math.abs
       if (state.recoverableSat > 0) item(key = "wallet.recovery") {
         TextButton({ navigate(WalletScreen.REFRESH) }) { Text("Recovery available · ${sats(state.recoverableSat)}") }
       }
+      val pureLightningRow = state.pureLightning.row(state.balance)
+      if (state.pureLightning.showsOffer(state.balance)) item(key = "wallet.pure-lightning-offer") {
+        PureLightningOfferCard({ navigate(WalletScreen.PURE_LIGHTNING) }, session::dismissPureLightningOffer)
+      }
+      if (pureLightningRow is PureLightningRow.MovingOnChain) item(key = "wallet.moving-on-chain") {
+        WalletNotice("Part of your balance is moving on-chain",
+          "It wasn’t refreshed in time. This can take a few days. Open Wavelength now and then so it can finish.") {
+          TextButton({ navigate(WalletScreen.PURE_LIGHTNING) }) { Text("Details") }
+        }
+      }
       item(key = "wallet.activity") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           Text("Activity", Modifier.semantics { heading() }, fontSize = 24.sp, fontWeight = FontWeight.Medium)
           TextButton({ scope.launch { session.refresh() } }) { Text("Reload") }
         }
+      }
+      pureLightningRow?.let { row ->
+        item(key = "wallet.pure-lightning") { PureLightningHomeRow(row) { navigate(WalletScreen.PURE_LIGHTNING) } }
       }
       state.refreshAmountSat?.let { amount ->
         item(key = "wallet.refresh-operation") {
