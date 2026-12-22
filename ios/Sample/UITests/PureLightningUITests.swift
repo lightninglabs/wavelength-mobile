@@ -64,8 +64,7 @@ final class PureLightningUITests: XCTestCase {
     func testEveryUnsettledStateSaysWhatHappens() {
         let texts = ["waiting_for_funds": "Starts after your funds confirm",
                      "waiting_for_refresh": "Starts after your balance refreshes",
-                     "refreshing": "41,000 sats refreshing",
-                     "moving_on_chain": "Part of your balance is moving on-chain",
+                     "moving_on_chain": "Your balance is moving on-chain",
                      "retrying": "Isn’t set up"]
         for (state, text) in texts.sorted(by: { $0.key < $1.key }) {
             let app = launch(state)
@@ -75,10 +74,21 @@ final class PureLightningUITests: XCTestCase {
         }
     }
 
+    func testRefreshShowsOnlyInSettings() {
+        let app = launch("refreshing")
+        let settings = app.buttons["wallet.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["wallet.pureLightning"].exists)
+        settings.tap()
+        app.buttons["settings.pureLightning"].tap()
+        XCTAssertTrue(app.staticTexts["Your balance is refreshing"].waitForExistence(timeout: 5))
+        capture("refreshing")
+    }
+
     func testLowBalanceNamesTheMinimum() {
         // Before the upgrade, and after it when the balance dropped.
         for (state, text) in [("low_balance", "You need a little more balance"),
-                              ("needs_balance", "Starts when your balance reaches 42,000 sats")] {
+                              ("needs_balance", "Starts when your balance reaches 21,000 sats")] {
             let app = launch(state)
             let settings = app.buttons["wallet.settings"]
             XCTAssertTrue(settings.waitForExistence(timeout: 10))

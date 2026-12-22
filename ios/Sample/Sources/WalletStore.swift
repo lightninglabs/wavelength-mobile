@@ -866,6 +866,7 @@ final class WalletStore: ObservableObject {
             updateRefreshReminder(status, network)
         }
         if pureLightning.status != status { pureLightning.status = status }
+        if status.state == .ready, pureLightning.offer != .settled { saveOffer(.settled) }
     }
 
     /// A payment that needed provider credit is the moment the upgrade helps.

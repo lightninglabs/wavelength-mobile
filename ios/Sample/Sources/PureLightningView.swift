@@ -16,7 +16,7 @@ struct PureLightningView: View {
             if feature.isOn || feature.isTurningOff {
                 active
             } else if let status = feature.status, let balance = store.balance,
-                      balance.confirmedSat < status.requiredBalanceSat {
+                      feature.needsMoreBalance(balance) {
                 needsBalance(status, balance)
             } else {
                 offer
@@ -32,8 +32,7 @@ struct PureLightningView: View {
     private var offer: some View {
         VStack(alignment: .leading, spacing: 24) {
             title("Send small amounts without provider credit")
-            detail("Up to half of your balance is set up for Lightning. It still counts as your balance. You can keep using your wallet while it sets up.")
-            detail(smallUseCost)
+            detail("You keep one balance and can still send all of it. You can keep using your wallet while this sets up.")
             Button { change(true) } label: {
                 if isChanging { ProgressView() } else { Text("Upgrade") }
             }
@@ -49,7 +48,7 @@ struct PureLightningView: View {
             HStack {
                 Text("Your balance").foregroundStyle(WalletTheme.secondary)
                 Spacer()
-                Text(WalletFormatting.sats(balance.confirmedSat)).monospacedDigit()
+                Text(WalletFormatting.sats(balance.totalSat)).monospacedDigit()
             }
             detail("You can still send and receive as usual.")
         }
@@ -61,7 +60,7 @@ struct PureLightningView: View {
                 .disabled(isChanging)
                 .accessibilityIdentifier("pureLightning.toggle")
             WalletDivider()
-            if feature.homeRow(balance: store.balance) == .failed {
+            if feature.failedToStart(balance: store.balance) {
                 title("Pure Lightning isn’t set up")
                 Text("Setup didn’t finish. Your balance hasn’t changed.")
                 detail("You can still send and receive as usual.")
@@ -80,14 +79,9 @@ struct PureLightningView: View {
             } else {
                 WalletStatus(text: statusText, pending: isPending, complete: feature.status?.state == .ready)
                     .accessibilityIdentifier("pureLightning.status")
-                detail(smallUseCost)
             }
         }
     }
-
-    /// The provider can't hold less than 1,000 sats, so the wallet rounds up a
-    /// smaller share when it takes the rest back.
-    private let smallUseCost = "If you use it but send less than 1,000 sats before a refresh or before you turn it off, you pay the difference."
 
     private var statusText: String {
         switch feature.status?.state {
@@ -98,7 +92,8 @@ struct PureLightningView: View {
             return "Starts when your balance reaches \(WalletFormatting.sats(feature.status?.requiredBalanceSat ?? 0))"
         case .retrying where feature.isTurningOff: return "Turning off"
         case .refreshing, .retrying: return "Your balance is refreshing"
-        case .movingOnChain: return "Part of your balance is moving on-chain"
+        case .settingUp where feature.offer == .settled: return "Your balance is refreshing"
+        case .movingOnChain: return "Your balance is moving on-chain"
         case .turningOff: return "Turning off"
         case .off, .settingUp, nil: return "Setting up"
         }
@@ -154,7 +149,7 @@ struct PureLightningOffer: View {
     }
 }
 
-/// Says what the wallet is doing while Pure Lightning is not simply working.
+/// Says what Pure Lightning is doing until it works, or that money moves on-chain.
 struct PureLightningHomeRow: View {
     let row: PureLightning.HomeRow
 
@@ -163,8 +158,6 @@ struct PureLightningHomeRow: View {
         case .settingUp: line("Pure Lightning", icon: "bolt", status: "Setting up", pending: true)
         case .waiting(let reason): line("Pure Lightning", icon: "bolt", status: reason)
         case .failed: line("Pure Lightning", icon: "bolt", status: "Isn’t set up")
-        case .refreshing(let amount):
-            line("Refresh", icon: "arrow.triangle.2.circlepath", status: "In progress", pending: true, amount: amount)
         case .movingOnChain(let amount):
             line("Moving on-chain", icon: "link", status: "In progress", pending: true, amount: amount)
         }

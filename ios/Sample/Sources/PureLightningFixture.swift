@@ -38,7 +38,7 @@ struct PureLightningFixtureView: View {
             : AutomaticChannelStatus.State(rawValue: name) ?? .settingUp
         func status() -> AutomaticChannelStatus {
             AutomaticChannelStatus(available: true, enabled: state != .off && state != .turningOff, state: state,
-                                   requiredBalanceSat: 42_000, blocksUntilOnChain: 0,
+                                   requiredBalanceSat: 21_000, blocksUntilOnChain: 0,
                                    lastError: state == .retrying ? "open channel: connection lost" : "")
         }
         return WalletStore(
@@ -55,7 +55,7 @@ struct PureLightningFixtureView: View {
     private static func balance(_ state: AutomaticChannelStatus.State) -> String {
         switch state {
         case .ready, .refreshing, .movingOnChain:
-            return #"{"ConfirmedSat":43250,"PendingInSat":0,"PendingOutSat":0,"ChannelSat":41000}"#
+            return #"{"ConfirmedSat":0,"PendingInSat":0,"PendingOutSat":0,"ChannelSat":84250}"#
         case .waitingForFunds:
             return #"{"ConfirmedSat":0,"PendingInSat":84250,"PendingOutSat":0}"#
         case .needsBalance:
