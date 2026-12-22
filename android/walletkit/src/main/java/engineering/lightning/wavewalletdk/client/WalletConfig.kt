@@ -23,6 +23,7 @@ data class WalletConfig(
 
   @SerialName("swap_server_address") val swapServerAddress: String? = null,
   @SerialName("swap_notification_issuer") val swapNotificationIssuer: String? = null,
+  @SerialName("swap_server_transport") val swapServerTransport: String? = null,
   @SerialName("swap_server_insecure") val swapServerInsecure: Boolean? = null,
 
   @SerialName("debug_level") val debugLevel: String? = null,

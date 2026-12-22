@@ -37,6 +37,19 @@ class WalletSettingsTest {
     assertEquals(true, value.serverInsecure)
     assertEquals(false, value.allowMainnet)
   }
+  @Test fun addressSchemeSelectsTheTransport() {
+    fun config(network: WalletNetwork, operator: String, swap: String) =
+      NetworkSettings(EndpointOverrides(operator, swap, "http://10.0.2.2:3000")).config(network, "/wallets/test")
+    val rest = config(WalletNetwork.REGTEST, "http://10.0.2.2:8080", "HTTPS://10.0.2.2:8280")
+    assertEquals(listOf("rest", "rest"), listOf(rest.serverTransport, rest.swapServerTransport))
+    assertEquals(listOf(true, false), listOf(rest.serverInsecure, rest.swapServerInsecure))
+    val grpc = config(WalletNetwork.REGTEST, "10.0.2.2:50051", "10.0.2.2:50052")
+    assertEquals(listOf("grpc", "grpc"), listOf(grpc.serverTransport, grpc.swapServerTransport))
+    val signet = config(WalletNetwork.SIGNET, "http://operator.example", "https://swap.example")
+    assertEquals("Public networks always use TLS", listOf("grpc", "rest"),
+      listOf(signet.serverTransport, signet.swapServerTransport))
+    assertEquals(listOf(false, false), listOf(signet.serverInsecure, signet.swapServerInsecure))
+  }
   @Test fun creditLimitsRetainAnExplicitZeroAndRejectNegativeAmounts() {
     assertEquals(0L, CreditLimits(0, 0).use)
     assertThrows(IllegalArgumentException::class.java) { CreditLimits(-1, 10000) }

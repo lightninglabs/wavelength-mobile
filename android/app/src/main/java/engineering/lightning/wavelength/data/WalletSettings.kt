@@ -56,7 +56,8 @@ data class NetworkSettings(val endpoints: EndpointOverrides = EndpointOverrides(
       "Set the Regtest connection before starting its wallet."
     }
     return WalletConfig(dataDir = directory, network = network.wire,
-      walletType = "lwwallet", serverTransport = "grpc", hostDrivenIngress = true,
+      walletType = "lwwallet", hostDrivenIngress = true,
+      serverTransport = transport(network, endpoints.operator), swapServerTransport = transport(network, endpoints.swap),
       arkChannelsEnabled = true,
       serverAddress = endpoints.operator.ifBlank { null }, swapServerAddress = endpoints.swap.ifBlank { null },
       swapNotificationIssuer = engineering.lightning.wavelength.BuildConfig.FIREBASE_RELAY_SWAP_ISSUER.takeIf {
@@ -64,11 +65,25 @@ data class NetworkSettings(val endpoints: EndpointOverrides = EndpointOverrides(
           endpoints == EndpointOverrides() && it.matches(Regex("0[23][a-f0-9]{64}"))
       },
       walletEsploraUrl = endpoints.esplora.ifBlank { null },
-      serverInsecure = network == WalletNetwork.REGTEST, swapServerInsecure = network == WalletNetwork.REGTEST,
+      serverInsecure = insecure(network, endpoints.operator), swapServerInsecure = insecure(network, endpoints.swap),
       allowMainnet = network == WalletNetwork.MAINNET, diagnosticLogs = true,
       walletPollIntervalSeconds = when (network) { WalletNetwork.MAINNET -> 30; WalletNetwork.REGTEST -> 1; else -> 10 }, debugLevel = captureLevel.wire)
   }
 }
+
+/**
+ * An address with an HTTP scheme names the REST gateway of a service. The REST
+ * client takes TLS from the scheme alone, so plain HTTP is for regtest only.
+ */
+private fun transport(network: WalletNetwork, address: String) = when {
+  address.startsWith("https://", ignoreCase = true) -> "rest"
+  address.startsWith("http://", ignoreCase = true) && network == WalletNetwork.REGTEST -> "rest"
+  else -> "grpc"
+}
+
+/** Only a regtest service may skip TLS, and an `https` address still asks for it. */
+private fun insecure(network: WalletNetwork, address: String) =
+  network == WalletNetwork.REGTEST && !address.startsWith("https://", ignoreCase = true)
 
 /** Global interaction preferences, with connection and credit limits per wallet. */
 class WalletPreferences(context: Context) {
