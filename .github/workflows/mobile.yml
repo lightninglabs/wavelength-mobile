@@ -69,6 +69,11 @@ jobs:
           go install "golang.org/x/mobile/cmd/gobind@${GOMOBILE_VERSION}"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Build or restore the pinned SDK
+        # The tests only need the Simulator of this runner. All architectures
+        # together take more than the 90 minutes, because gomobile compiles
+        # them at once and the runner has too little memory for that.
+        env:
+          IOS_TARGETS: iossimulator/arm64
         run: bash scripts/fetch-xcframework.sh --if-needed
       - name: Save the built SDK before Simulator tests
         if: steps.ios-sdk-cache.outputs.cache-hit != 'true'
