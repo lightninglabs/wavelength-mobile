@@ -889,36 +889,13 @@ index 00000000..cfd824c4
 +}
 diff --git a/sdk/wavewalletdk/mobile/recovery.go b/sdk/wavewalletdk/mobile/recovery.go
 new file mode 100644
-index 00000000..369fbf84
+index 00000000..e09a48fa
 --- /dev/null
 +++ b/sdk/wavewalletdk/mobile/recovery.go
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,65 @@
 +//go:build mobile && wavewalletrpc && swapruntime
 +
 +package mobile
-+
-+import "github.com/lightninglabs/wavelength/sdk/wavewalletdk"
-+
-+// Refresh previews or queues reissuance of selected VTXOs. The JSON request and
-+// response use wavewalletdk.RefreshRequest and wavewalletdk.RefreshResult.
-+func Refresh(reqJSON []byte) ([]byte, error) {
-+	client, ctx, err := activeClient()
-+	if err != nil {
-+		return nil, err
-+	}
-+
-+	var req wavewalletdk.RefreshRequest
-+	if err := decode(reqJSON, &req); err != nil {
-+		return nil, err
-+	}
-+
-+	res, err := client.Refresh(ctx, req)
-+	if err != nil {
-+		return nil, err
-+	}
-+
-+	return marshal(res)
-+}
 +
 +// ExportExits returns the complete portable recovery JSON for Outpoints from a
 +// JSON object. This does not broadcast transactions or start recovery jobs.
@@ -1081,10 +1058,10 @@ index 00000000..3b7fe0c9
 +	}
 +}
 diff --git a/sdk/wavewalletdk/mobile/wallet.go b/sdk/wavewalletdk/mobile/wallet.go
-index e7657cfd..332fa567 100644
+index c9e4c014..360b4440 100644
 --- a/sdk/wavewalletdk/mobile/wallet.go
 +++ b/sdk/wavewalletdk/mobile/wallet.go
-@@ -272,17 +272,17 @@ func PrepareSend(reqJSON []byte) ([]byte, error) {
+@@ -330,17 +330,17 @@ func PrepareSend(reqJSON []byte) ([]byte, error) {
  func SendPrepared(reqJSON []byte) ([]byte, error) {
  	client, ctx, err := activeClient()
  	if err != nil {
