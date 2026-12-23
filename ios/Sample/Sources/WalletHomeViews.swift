@@ -17,6 +17,12 @@ private struct WalletDashboardView: View {
     @State private var sheet: WalletSheet?
     @State private var showsRefresh = false
     @State private var showsRefreshActivity = false
+    @State private var showsPureLightning = false
+    @State private var showsPureLightningOffer = false
+
+    private var pureLightningRow: PureLightning.HomeRow? {
+        store.pureLightning.homeRow(balance: store.balance)
+    }
 
     var body: some View {
         WalletPage(onBottomPull: store.pullForOlderActivity,
@@ -31,6 +37,10 @@ private struct WalletDashboardView: View {
                             .font(.subheadline)
                             .foregroundStyle(WalletTheme.secondary)
                             .accessibilityIdentifier("wallet.balance.pending")
+                    }
+                    if let note = store.pureLightning.balanceNote(balance: balance) {
+                        Text(note).font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                            .accessibilityIdentifier("wallet.balance.note")
                     }
                 } else {
                     WalletLoadingIndicator(label: "Loading balance")
@@ -85,9 +95,25 @@ private struct WalletDashboardView: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
+            if store.pureLightning.showsOffer(balance: store.balance) {
+                PureLightningOffer(learnMore: { showsPureLightningOffer = true },
+                                   dismiss: store.dismissPureLightningOffer)
+            }
+            if case .movingOnChain = pureLightningRow {
+                WalletNotice(title: "Part of your balance is moving on-chain",
+                             message: "It wasn’t refreshed in time. This can take a few days. Open Wavelength now and then so it can finish.") {
+                    Button("Details") { showsPureLightning = true }
+                }
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Activity").font(.title2.weight(.medium)).padding(.bottom, 8)
                     .accessibilityAddTraits(.isHeader)
+                if let row = pureLightningRow {
+                    Button { showsPureLightning = true } label: { PureLightningHomeRow(row: row) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("wallet.pureLightning")
+                    WalletDivider()
+                }
                 if let refresh = store.pinnedRefresh {
                     Button { showsRefreshActivity = true } label: {
                         HStack(alignment: .top, spacing: 14) {
@@ -114,6 +140,7 @@ private struct WalletDashboardView: View {
                 NavigationLink(destination: RefreshWalletView(), isActive: $showsRefresh) { EmptyView() }
                 NavigationLink(destination: RefreshWalletView(showsRefreshReceipt: true),
                                isActive: $showsRefreshActivity) { EmptyView() }
+                NavigationLink(destination: PureLightningView(), isActive: $showsPureLightning) { EmptyView() }
             }.hidden()
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -135,6 +162,18 @@ private struct WalletDashboardView: View {
             case .send: SendView().environmentObject(store)
             case .receive: ReceiveView().environmentObject(store)
             }
+        }
+        .sheet(isPresented: $showsPureLightningOffer) {
+            NavigationView {
+                PureLightningView(onClose: { showsPureLightningOffer = false })
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { showsPureLightningOffer = false }
+                        }
+                    }
+            }
+            .navigationViewStyle(.stack)
+            .environmentObject(store)
         }
     }
 }

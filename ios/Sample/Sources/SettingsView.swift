@@ -16,6 +16,14 @@ struct SettingsView: View {
             NavigationLink(destination: RefreshWalletView()) { settingsRow("Refresh", "arrow.triangle.2.circlepath") }
                 .accessibilityIdentifier("settings.refresh")
             WalletDivider()
+            if store.pureLightning.isOffered {
+                NavigationLink(destination: PureLightningView()) {
+                    WalletNavigationRow(title: "Pure Lightning", icon: "bolt",
+                                        value: store.pureLightning.isOn ? "On" : "Off")
+                }
+                .accessibilityIdentifier("settings.pureLightning")
+                WalletDivider()
+            }
             NavigationLink(destination: UnilateralExitView()) { settingsRow("Unilateral exit", "arrow.up.right.square") }
                 .accessibilityIdentifier("settings.exit")
             WalletDivider()
@@ -41,6 +49,7 @@ struct SettingsView: View {
         }
         .buttonStyle(.plain)
         .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+        .task { await store.refreshPureLightning(again: true) }
     }
     private func settingsRow(_ title: String, _ icon: String) -> some View {
         WalletNavigationRow(title: title, icon: icon)

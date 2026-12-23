@@ -147,11 +147,13 @@ private struct NetworkSelectionView: View {
 struct WalletNavigationRow: View {
     let title: String
     var icon: String? = nil
+    var value: String? = nil
     var body: some View {
         HStack(spacing: 14) {
             if let icon { Image(systemName: icon).frame(width: 24) }
             Text(title)
             Spacer()
+            if let value { Text(value).foregroundStyle(WalletTheme.secondary) }
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(WalletTheme.secondary)
         }
         .frame(minHeight: 44)

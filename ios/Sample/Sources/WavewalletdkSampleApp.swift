@@ -23,6 +23,8 @@ struct WavelengthApp: App {
                     SendView().environmentObject(store)
                 } else if ProcessInfo.processInfo.arguments.contains("--activity-pull-test") {
                     ActivityPullTestView()
+                } else if ProcessInfo.processInfo.arguments.contains(PureLightningFixtureView.argument) {
+                    PureLightningFixtureView()
                 } else {
                     ContentView(store: store)
                 }
