@@ -117,6 +117,9 @@ final class WavelengthUITests: XCTestCase {
         guard let invoice = environment["WAVELENGTH_UI_INVOICE"], !invoice.isEmpty else {
             throw XCTSkip("Set WAVELENGTH_UI_INVOICE to an unpaid regtest invoice with a fixed amount")
         }
+        guard let address = environment["WAVELENGTH_UI_ADDRESS"], !address.isEmpty else {
+            throw XCTSkip("Set WAVELENGTH_UI_ADDRESS to a regtest address outside the wallet")
+        }
         continueAfterFailure = false
         let app = try launchRegtestApp()
         app.buttons["wallet.receive"].tap()
@@ -129,16 +132,19 @@ final class WavelengthUITests: XCTestCase {
         print("WAVELENGTH_FUND_THIS_ADDRESS=\(try XCTUnwrap(request.value as? String))")
         app.buttons["Close"].tap()
 
-        // The upgrade button replaces the minimum once the funds confirm.
+        // The upgrade button replaces the minimum once the wallet sees the
+        // deposit. The setup then waits for it to confirm.
         openPureLightning(app)
         let upgrade = app.buttons["pureLightning.upgrade"]
-        XCTAssertTrue(upgrade.waitForExistence(timeout: 600), "No confirmed funds")
+        XCTAssertTrue(upgrade.waitForExistence(timeout: 600), "No funds")
         upgrade.tap()
         XCTAssertTrue(app.switches["pureLightning.toggle"].waitForExistence(timeout: 30))
         capture("regtest-setting-up")
-        XCTAssertTrue(app.staticTexts["Ready"].waitForExistence(timeout: 300), "Setup did not finish")
+        XCTAssertTrue(app.staticTexts["Ready"].waitForExistence(timeout: 600), "Setup did not finish")
         capture("regtest-ready")
         leaveSettings(app)
+        let pending = app.staticTexts["wallet.balance.pending"]
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 60), "The deposit still counts as pending")
         capture("regtest-home")
 
         app.buttons["wallet.send"].tap()
@@ -160,15 +166,48 @@ final class WavelengthUITests: XCTestCase {
         capture("regtest-sent")
         app.buttons["Done"].tap()
 
+        // All of the balance is set up for Lightning, and the user can still
+        // send it on-chain without knowing that.
+        let paid = try XCTUnwrap(balanceSat(app))
+        app.buttons["wallet.send"].tap()
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        destination.tap()
+        destination.typeText(address)
+        let amount = app.textFields["send.amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 10))
+        amount.tap()
+        amount.typeText("100000")
+        let review = app.buttons["send.review"]
+        for _ in 0..<4 where !review.isHittable { app.swipeUp() }
+        review.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["send.onchainTiming"].exists)
+        capture("regtest-review-onchain")
+        confirm.tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 90), "The payment did not start")
+        capture("regtest-sent-onchain")
+        app.buttons["Done"].tap()
+        XCTAssertFalse(app.buttons["wallet.pureLightning"].exists, "Home must not mention the refresh")
+        // The balance drops once the round is done. Until then, "Ready" may be
+        // from before the payment.
+        let sent = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in self.balanceSat(app).map { $0 <= paid - 100_000 } ?? false }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [sent], timeout: 300), .completed, "The payment did not go out")
+
         openPureLightning(app)
+        XCTAssertTrue(app.staticTexts["Ready"].waitForExistence(timeout: 300), "It did not start again")
         let toggle = app.switches["pureLightning.toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        XCTAssertTrue(app.staticTexts["Turning off"].waitForExistence(timeout: 30))
-        capture("regtest-turning-off")
+        // "Turning off" can be gone within a second, so only the end counts.
         XCTAssertTrue(upgrade.waitForExistence(timeout: 300), "The money did not come back")
         leaveSettings(app)
         capture("regtest-off")
+    }
+
+    private func balanceSat(_ app: XCUIApplication) -> Int? {
+        let balance = app.descendants(matching: .any)["wallet.balance"].firstMatch
+        return balance.exists ? Int(balance.label.filter(\.isNumber)) : nil
     }
 
     private func openPureLightning(_ app: XCUIApplication) {

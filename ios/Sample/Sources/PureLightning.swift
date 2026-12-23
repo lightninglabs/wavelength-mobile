@@ -3,9 +3,10 @@ import UserNotifications
 import WalletKit
 
 /// What the app shows about Pure Lightning, worked out from the wallet's own
-/// report. The app stores nothing about progress: only whether to offer it.
+/// report. The app stores only two things: whether to offer it, and that it
+/// worked once.
 struct PureLightning: Equatable {
-    /// The one-time offer on the home screen.
+    /// How far the user got with the one-time offer on the home screen.
     enum Offer: String {
         /// Nothing happened yet that makes the offer useful.
         case none = ""
@@ -13,13 +14,15 @@ struct PureLightning: Equatable {
         case useful
         /// The user said "Not now" or upgraded.
         case dismissed
+        /// Pure Lightning worked once. From then on it stays out of sight.
+        case settled
     }
 
-    /// A line on the home screen. Most states need none.
+    /// A line on the home screen, until Pure Lightning works for the first
+    /// time or when money moves on-chain.
     enum HomeRow: Equatable {
         case settingUp
         case waiting(String)
-        case refreshing(amountSat: Int64)
         case movingOnChain(amountSat: Int64)
         case failed
     }
@@ -39,23 +42,30 @@ struct PureLightning: Equatable {
         return balance.confirmedSat >= status.requiredBalanceSat
     }
 
+    /// Counts all money, also what is still arriving: it can be on its way back
+    /// from a channel that just closed.
+    func needsMoreBalance(_ balance: Balance) -> Bool {
+        status.map { balance.totalSat < $0.requiredBalanceSat } ?? false
+    }
+
     func homeRow(balance: Balance?) -> HomeRow? {
         guard let status else { return nil }
-        let amount = balance?.channelSat ?? 0
+        if status.state == .movingOnChain { return .movingOnChain(amountSat: balance?.channelSat ?? 0) }
+        guard offer != .settled else { return nil }
         switch status.state {
-        case .off, .ready, .needsBalance, .turningOff: return nil
         case .settingUp: return .settingUp
         case .waitingForFunds: return .waiting("Starts after your funds confirm")
         case .waitingForRefresh: return .waiting("Starts after your balance refreshes")
-        case .refreshing: return .refreshing(amountSat: amount)
-        case .movingOnChain: return .movingOnChain(amountSat: amount)
-        // A failed step is retried. Only a failed start is worth telling, and
-        // an amount that could not be read yet does not prove one.
-        case .retrying:
-            guard status.enabled, let balance else { return nil }
-            if amount > 0 { return .refreshing(amountSat: amount) }
-            return balance.channelIncomplete == true ? nil : .failed
+        case .retrying: return failedToStart(balance: balance) ? .failed : nil
+        default: return nil
         }
+    }
+
+    /// The wallet retries a failed step. Without money set up for Lightning the
+    /// step was the start, unless the amount could not be read yet.
+    func failedToStart(balance: Balance?) -> Bool {
+        guard let status, status.enabled, status.state == .retrying, let balance else { return false }
+        return balance.channelSat ?? 0 == 0 && balance.channelIncomplete != true
     }
 
     /// Names money that is not in the balance yet or cannot be sent right now.
@@ -63,33 +73,13 @@ struct PureLightning: Equatable {
         if let balance, balance.channelIncomplete == true, balance.channelSat ?? 0 == 0 {
             return "Part of your balance is still loading"
         }
-        switch homeRow(balance: balance) {
-        case .refreshing(let amount) where amount > 0: return "\(WalletFormatting.sats(amount)) refreshing"
-        case .movingOnChain(let amount) where amount > 0: return "\(WalletFormatting.sats(amount)) moving on-chain"
-        default: return nil
-        }
-    }
-
-    /// Payments do not combine the two parts of a balance, so one payment can
-    /// be too large although the total covers it. Nil means it fits.
-    func limitNote(amountSat: Int64?, onChain: Bool, balance: Balance?) -> String? {
-        guard let amountSat, let balance, let channel = balance.channelSat, channel > 0,
-              amountSat <= balance.confirmedSat + channel else { return nil }
-        let spendable = onChain ? 0 : balance.channelSpendableSat ?? 0
-        let limit = max(balance.confirmedSat, spendable)
-        guard amountSat > limit else { return nil }
-        let available = "Up to \(WalletFormatting.sats(limit)) available for one payment."
-        switch status?.state {
-        case .movingOnChain: return "\(available) The rest of your balance is moving on-chain."
-        case _ where isTurningOff: return "\(available) Pure Lightning is turning off."
-        case .refreshing, .retrying: return "\(available) The rest of your balance is refreshing."
-        default: return "\(available) To send more at once, turn off Pure Lightning in Settings."
-        }
+        guard case .movingOnChain(let amount) = homeRow(balance: balance), amount > 0 else { return nil }
+        return "\(WalletFormatting.sats(amount)) moving on-chain"
     }
 }
 
-/// A local reminder for a phone that stays off for too long. Opening the app is
-/// all it takes: the wallet then refreshes on its own.
+/// A local reminder for a phone that could not refresh in the background.
+/// Opening the app is all it takes: the wallet then refreshes on its own.
 enum RefreshReminder {
     /// The wallet starts to refresh 144 blocks before the money would move on
     /// chain. A reminder before that would ask the user to open the app in vain.
@@ -107,7 +97,7 @@ enum RefreshReminder {
         content.title = "Refresh your balance"
         // The lock screen shows this, so it names no amount. The app may show
         // another wallet by then, so it names the one to open.
-        content.body = "Open your \(network.title) wallet to refresh part of your balance. Otherwise it moves on-chain."
+        content.body = "Open your \(network.title) wallet to refresh your balance. Otherwise it moves on-chain."
         content.sound = .default
         return UNNotificationRequest(identifier: identifier(network), content: content,
                                      trigger: UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false))

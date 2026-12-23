@@ -211,7 +211,7 @@ import kotlin.math.abs
         PureLightningOfferCard({ navigate(WalletScreen.PURE_LIGHTNING) }, session::dismissPureLightningOffer)
       }
       if (pureLightningRow is PureLightningRow.MovingOnChain) item(key = "wallet.moving-on-chain") {
-        WalletNotice("Part of your balance is moving on-chain",
+        WalletNotice("Your balance is moving on-chain",
           "It wasn’t refreshed in time. This can take a few days. Open Wavelength now and then so it can finish.") {
           TextButton({ navigate(WalletScreen.PURE_LIGHTNING) }) { Text("Details") }
         }

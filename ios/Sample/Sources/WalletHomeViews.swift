@@ -100,7 +100,7 @@ private struct WalletDashboardView: View {
                                    dismiss: store.dismissPureLightningOffer)
             }
             if case .movingOnChain = pureLightningRow {
-                WalletNotice(title: "Part of your balance is moving on-chain",
+                WalletNotice(title: "Your balance is moving on-chain",
                              message: "It wasn’t refreshed in time. This can take a few days. Open Wavelength now and then so it can finish.") {
                     Button("Details") { showsPureLightning = true }
                 }

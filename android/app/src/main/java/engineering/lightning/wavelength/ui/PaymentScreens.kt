@@ -187,14 +187,15 @@ private fun kotlinx.coroutines.CoroutineScope.launchRefresh(session: WalletSessi
           else -> "Lightning"
         })
       }
+      if (quote.rail == "onchain") Text("Goes out in the next round, then confirms on-chain.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       if (quote.warning.isNotEmpty()) Text(quote.warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       WalletButton(if (payment.busy) "Sending…" else "Confirm", !payment.busy) { session.payments.send() }
       TextButton({ session.payments.clearPresentation() }, enabled = !payment.busy) { Text("Edit") }
     }
     payment.busy -> StatusLine("Preparing payment", true)
     else -> SendDraft(invoice, note, wallet.network, amounts, session.client::decodeInvoice,
-      session.payments::maximumQuote, preferences = wallet.receivePreferences,
-      limitNote = { amount, onChain -> wallet.pureLightning.limitNote(amount, onChain, wallet.balance) }) { amount, fee, quote, fiat ->
+      session.payments::maximumQuote, preferences = wallet.receivePreferences) { amount, fee, quote, fiat ->
       if (quote != null) session.payments.reviewMaximum(quote)
       else session.payments.prepare(invoice.text.toString(), note.text.toString(), amount, maxFeeSat = fee, fiatAmount = fiat)
     }
@@ -220,7 +221,6 @@ internal class SendAmounts {
   calculateMaximum: suspend (SendTerms) -> PrepareSendResult,
   preferences: ReceivePreferences = ReceivePreferences(),
   loadRates: suspend (ReceiveCurrency) -> YadioRateTable? = ::loadFiatRates,
-  limitNote: (Long?, Boolean) -> String? = { _, _ -> null },
   onReview: (Long, Long, PrepareSendResult?, FiatRequestAmount?) -> Unit,
 ) {
   val clipboard = LocalClipboardManager.current
@@ -337,9 +337,6 @@ internal class SendAmounts {
     WalletField("Note", note, placeholder = "Optional")
     if (dest?.lightning == true) WalletField("Maximum fee (sats)", amounts.fee, placeholder = "Automatic",
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-  }
-  if (dest != null && !amounts.maximum) limitNote(fixed ?: entered, !dest.lightning)?.let {
-    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
   }
   val amountReady = fixed != null || if (amounts.maximum) maximumQuote != null
     else entered != null && (!usesFiat || !loadingRates)
