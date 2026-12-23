@@ -105,6 +105,26 @@ test "$(cat "${receipt}")" == "${expected_origin}"
 bash "${fetch}" --if-needed
 test "$(wc -l < "${fixture}/builds" | tr -d ' ')" == 1
 
+# A build for one target passes only for that target, not for a full SDK.
+mkdir -p "${fixture}/gopath/bin"
+cat > "${fixture}/gopath/bin/gomobile" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "$*" >> "${FETCH_TEST_ROOT}/binds"
+while [[ "$1" != "-o" ]]; do shift; done
+mkdir -p "$2"
+printf 'partial fixture\n' > "$2/Info.plist"
+MOCK
+chmod +x "${fixture}/gopath/bin/gomobile"
+export IOS_TARGETS=iossimulator/arm64
+GOPATH="${fixture}/gopath" WAVELENGTH_DIR="${source_tree}" bash "${fetch}" --if-needed
+bash "${fetch}" --if-needed
+test "$(cat "${receipt}")" == "${expected_origin}:iossimulator/arm64"
+test "$(cat "${framework}/Info.plist")" == 'partial fixture'
+test "$(grep -c 'target=iossimulator/arm64' "${fixture}/binds")" == 1
+unset IOS_TARGETS
+rm -rf "${source_tree}/sdk/wavewalletdk/mobile/build"
+
 # Diff formatting cannot change source identity or alter the caller's index.
 git -C "${source_tree}" config diff.noprefix true
 git -C "${source_tree}" config diff.mnemonicPrefix true

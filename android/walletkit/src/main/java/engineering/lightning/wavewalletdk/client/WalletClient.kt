@@ -58,6 +58,16 @@ class WalletClient(private val json: Json = DEFAULT_JSON) {
   /** Confirmed balance in satoshis, without decoding a JSON payload. */
   suspend fun confirmedBalanceSat(): Long = io { Mobile.confirmedBalanceSat() }
 
+  /** Whether the wallet manages a channel, and what it is doing about it. */
+  suspend fun automaticChannel(): AutomaticChannelStatus = decode(io { Mobile.automaticChannel() })
+
+  /**
+   * Turn the managed channel on or off. The wallet stores the choice and works
+   * in the background, so the result shows only the start.
+   */
+  suspend fun setAutomaticChannel(enabled: Boolean): AutomaticChannelStatus =
+    decode(io { Mobile.setAutomaticChannel(encode(AutomaticChannelReq.serializer(), AutomaticChannelReq(enabled))) })
+
   /** Generate recovery words without creating a wallet or storing a phrase copy. */
   suspend fun generateSeed(): GenerateSeedResult =
     decode(io { Mobile.generateSeed("{}".toByteArray()) })
@@ -456,6 +466,7 @@ private data class ExitStatusReq(
 @Serializable private data class OutpointsReq(@SerialName("Outpoints") val outpoints: List<String>)
 @Serializable private data class RefreshReq(@SerialName("Outpoints") val outpoints: List<String>, @SerialName("DryRun") val dryRun: Boolean)
 
+@Serializable private data class AutomaticChannelReq(@SerialName("Enabled") val enabled: Boolean)
 @Serializable private data class ExitFeeReq(@SerialName("Outpoint") val outpoint: String)
 @Serializable private data class SweepReq(
   @SerialName("DestinationAddress") val destination: String,

@@ -14,6 +14,8 @@
 #                       (default: lightninglabs/wavelength)
 #   WAVELENGTH_DIR      path to a wavelength checkout; when set, build from
 #                       source instead of downloading the release asset
+#   IOS_TARGETS         gomobile targets to build a commit pin for, such as
+#                       iossimulator/arm64 (default: all, as in a release)
 #   XDG_CACHE_HOME      managed source cache root (default: ~/.cache)
 #   GOPATH              must not equal GOROOT (gomobile footgun)
 
@@ -43,6 +45,8 @@ if [[ "${WAVELENGTH_VERSION}" =~ ^[0-9a-f]{40}$ ]]; then
 	bridge_patch="${REPO_ROOT}/scripts/wavelength-ios-recovery.patch"
 	bridge_digest="$(shasum -a 256 "${bridge_patch}" | awk '{print $1}')"
 	source_origin="source:${WAVELENGTH_REPO}:${WAVELENGTH_VERSION}:${bridge_digest}"
+	# A partial SDK must not pass for a full one later.
+	source_origin+="${IOS_TARGETS:+:${IOS_TARGETS}}"
 	if ${if_needed} && [[ -z "${WAVELENGTH_DIR:-}" && -f "${receipt}" ]] && \
 		[[ "$(cat "${receipt}")" == "${source_origin}" ]]; then
 		echo "==> using pinned Wavelength iOS SDK (${WAVELENGTH_VERSION})"
@@ -95,9 +99,18 @@ if [[ "${WAVELENGTH_VERSION}" =~ ^[0-9a-f]{40}$ ]]; then
 		exit 1
 	fi
 	export PATH="$(go env GOPATH)/bin:${PATH}"
-	( cd "${source_tree}" && make mobile-ios )
+	built="${source_tree}/sdk/wavewalletdk/mobile/build/ios/Wavewalletdk.xcframework"
+	if [[ -n "${IOS_TARGETS:-}" ]]; then
+		# The same call as in gen_bindings.sh, for fewer targets.
+		( cd "${source_tree}" && mkdir -p "${built%/*}" && gomobile bind \
+			-target="${IOS_TARGETS}" \
+			-tags="mobile wavewalletrpc swapruntime" \
+			-o "${built}" ./sdk/wavewalletdk/mobile )
+	else
+		( cd "${source_tree}" && make mobile-ios )
+	fi
 	rm -rf "${DST}"
-	cp -R "${source_tree}/sdk/wavewalletdk/mobile/build/ios/Wavewalletdk.xcframework" "${DST}"
+	cp -R "${built}" "${DST}"
 	printf '%s\n' "${source_origin}" > "${receipt}"
 	echo "==> staged pinned iOS SDK (${WAVELENGTH_VERSION})"
 	exit 0

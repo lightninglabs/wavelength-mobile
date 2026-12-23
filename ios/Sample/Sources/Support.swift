@@ -7,7 +7,7 @@ extension Balance {
     // Wallet RPC buckets are disjoint. Refresh reservations move value from
     // confirmed to pendingOut without removing it from the wallet.
     var pendingSat: Int64 { pendingInSat + pendingOutSat }
-    var totalSat: Int64 { confirmedSat + pendingSat }
+    var totalSat: Int64 { confirmedSat + pendingSat + (channelSat ?? 0) }
 }
 
 enum WalletUnlockStage {

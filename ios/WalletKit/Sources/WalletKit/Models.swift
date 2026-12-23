@@ -49,6 +49,23 @@ public struct Balance: Decodable, Sendable {
     public let pendingOutSat: Int64
     public let creditAvailableSat: Int64?
     public let creditReservedSat: Int64?
+    /// The wallet's own money in Ark channels. It is not part of `confirmedSat`.
+    public private(set) var channelSat: Int64?
+    /// The part of `channelSat` that can be sent over Lightning now.
+    public private(set) var channelSpendableSat: Int64?
+    /// Set while a channel could not be read, so `channelSat` is too low.
+    public let channelIncomplete: Bool?
+
+    /// Keep the last known channel money while a channel cannot be read, so the
+    /// total does not drop for a moment. Everything else stays current. The
+    /// total can be too high until the next complete read.
+    public func keepingChannel(from last: Balance?) -> Balance {
+        guard channelIncomplete == true, let last else { return self }
+        var kept = self
+        kept.channelSat = max(channelSat ?? 0, last.channelSat ?? 0)
+        kept.channelSpendableSat = 0
+        return kept
+    }
 
     enum CodingKeys: String, CodingKey {
         case confirmedSat = "ConfirmedSat"
@@ -56,6 +73,61 @@ public struct Balance: Decodable, Sendable {
         case pendingOutSat = "PendingOutSat"
         case creditAvailableSat = "CreditAvailableSat"
         case creditReservedSat = "CreditReservedSat"
+        case channelSat = "ChannelSat"
+        case channelSpendableSat = "ChannelSpendableSat"
+        case channelIncomplete = "ChannelIncomplete"
+    }
+}
+
+/// What the wallet does about the channel it manages for the user.
+public struct AutomaticChannelStatus: Decodable, Sendable, Equatable {
+    public enum State: String, Decodable, Sendable {
+        case off
+        case needsBalance = "needs_balance"
+        case waitingForFunds = "waiting_for_funds"
+        case waitingForRefresh = "waiting_for_refresh"
+        case settingUp = "setting_up"
+        case ready
+        case refreshing
+        case movingOnChain = "moving_on_chain"
+        case turningOff = "turning_off"
+        case retrying
+
+        /// A newer SDK may report more steps. All of them are work in progress.
+        public init(from decoder: Decoder) throws {
+            let name = try decoder.singleValueContainer().decode(String.self)
+            self = State(rawValue: name) ?? .settingUp
+        }
+    }
+
+    /// Whether this wallet and its swap service support channels.
+    public let available: Bool
+    public let enabled: Bool
+    public let state: State
+    /// The smallest balance that opens a channel.
+    public let requiredBalanceSat: Int64
+    /// Blocks until an open channel is published on chain, or zero without one.
+    public let blocksUntilOnChain: Int64
+    /// Explains `retrying`. For support, not for display.
+    public let lastError: String
+
+    public init(available: Bool, enabled: Bool, state: State, requiredBalanceSat: Int64,
+                blocksUntilOnChain: Int64 = 0, lastError: String = "") {
+        self.available = available
+        self.enabled = enabled
+        self.state = state
+        self.requiredBalanceSat = requiredBalanceSat
+        self.blocksUntilOnChain = blocksUntilOnChain
+        self.lastError = lastError
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case available = "Available"
+        case enabled = "Enabled"
+        case state = "State"
+        case requiredBalanceSat = "RequiredBalanceSat"
+        case blocksUntilOnChain = "BlocksUntilOnChain"
+        case lastError = "LastError"
     }
 }
 
@@ -271,6 +343,8 @@ public struct CreditPreview: Decodable, Sendable {
     public let creditShortfallSat: Int64
     public let creditTopupSat: Int64
     public let arkFundingSat: Int64
+    /// The swap service can also report a payment that needs no credit.
+    public var usesCredit: Bool { creditAppliedSat > 0 || creditTopupSat > 0 }
 
     enum CodingKeys: String, CodingKey {
         case mustUseCredit = "MustUseCredit"
