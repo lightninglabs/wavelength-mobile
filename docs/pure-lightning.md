@@ -77,6 +77,15 @@ On iOS, start the app with `--pure-lightning-test <state>`, where the state is
 one from the table, `offer` or `low_balance`. `PureLightningUITests` walks
 through them and attaches a screenshot of each.
 
+On Android, `PureLightningScreenTest` renders the same states. Add the
+`captureWalletScreens` argument to save a picture of each:
+
+```bash
+adb shell am instrument -w -e captureWalletScreens 1 \
+  -e class engineering.lightning.wavelength.PureLightningScreenTest \
+  engineering.lightning.wavelength.wallet.test/androidx.test.runner.AndroidJUnitRunner
+```
+
 ### Against a live regtest
 
 `testPureLightningUpgradePayAndTurnOff` creates a wallet, waits for funds,
@@ -99,3 +108,11 @@ make test-regtest TEST_ARGS=-only-testing:WavelengthUITests/WavelengthUITests/te
 ```
 
 ![Setting up, balance, review, sent, turning off and off](images/pure-lightning-ios-live.png)
+
+## Android screens
+
+The pictures come from the test above, which has no network. That is why Send and
+Receive are disabled.
+
+![Offer, upgrade, setting up, ready and the setting](images/pure-lightning-android-1.png)
+![Refreshing, moving on-chain, failed, low balance, Settings and waiting for funds](images/pure-lightning-android-2.png)

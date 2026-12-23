@@ -36,7 +36,8 @@ class WalletSession(private val context: Context) {
     settings = preferences.network(preferences.selectedNetwork), appearance = preferences.appearance,
     authentication = preferences.authentication, captureLevel = preferences.captureLevel,
     receivePreferences = preferences.receivePreferences,
-    autoLockDelay = preferences.autoLockDelay))
+    autoLockDelay = preferences.autoLockDelay,
+    pureLightning = PureLightning(offer = preferences.pureLightningOffer(preferences.selectedNetwork))))
   val state = mutable.asStateFlow()
   private var observations: Job? = null
   private var foreground = false
@@ -75,7 +76,8 @@ class WalletSession(private val context: Context) {
     saveReceiveFiat = { entry, amount -> fiatHistory(network).write(entry.id, amount) },
     enroll = { pending, result ->
       notices.admission(network, state.value.info?.identityPubKey.orEmpty(), connectionFingerprint(), pending.amountSat)?.invoke(result)
-    })
+    },
+    onCreditUsed = { if (epoch == generation) offerPureLightning() })
 
   fun resume() {
     val epoch = ++foregroundEpoch
@@ -212,7 +214,8 @@ class WalletSession(private val context: Context) {
       mutable.value = WalletUiState(network = network, settings = preferences.network(network),
         appearance = preferences.appearance, authentication = preferences.authentication, captureLevel = preferences.captureLevel,
         receivePreferences = preferences.receivePreferences,
-        autoLockDelay = preferences.autoLockDelay)
+        autoLockDelay = preferences.autoLockDelay,
+        pureLightning = PureLightning(offer = preferences.pureLightningOffer(network)))
       startCurrent()
       val info = client.getInfo()
       mutable.update { it.copy(info = info, phase = if (info.walletState == WalletState.NONE) WalletPhase.SETUP else WalletPhase.LOCKED) }
@@ -288,6 +291,7 @@ class WalletSession(private val context: Context) {
           if (activityIsCurrent(pager) && pager.state.loaded) readActivityChanges(pager)
         }
       }
+      launch { while (isActive) { refreshPureLightning(); delay(5_000) } }
       while (isActive) { refresh(); delay(5_000) }
     }
     resolveNotification()
@@ -299,7 +303,7 @@ class WalletSession(private val context: Context) {
     if (!activityIsCurrent(pager)) return@withLock
     supervisorScope {
       val balance = launch {
-        try { val value = client.balance(); if (epoch == generation) { mutable.update { it.copy(balance = value) }; diagnostics.stage("Balance loaded") } }
+        try { val value = client.balance(); if (epoch == generation) { mutable.update { it.copy(balance = value.keepingChannel(it.balance)) }; diagnostics.stage("Balance loaded") } }
         catch (error: CancellationException) { throw error }
         catch (_: Exception) { /* Keep the last observed balance while reconnecting. */ }
       }
@@ -332,6 +336,58 @@ class WalletSession(private val context: Context) {
       }
       balance.join()
     }
+  }
+
+  /**
+   * Read the state while the setting is on. While it is off, one answer is
+   * enough until [again]: it asks the swap service whether to offer the setting.
+   */
+  internal suspend fun refreshPureLightning(again: Boolean = false) {
+    val known = state.value.pureLightning.status
+    if (!again && pureLightningReadAt == pureLightningChanges && known != null && !known.enabled &&
+      known.state == AutomaticChannelStatus.State.OFF) return
+    val epoch = generation
+    val changes = pureLightningChanges
+    val status = activityRead { client.automaticChannel() } ?: return
+    if (epoch != generation || changes != pureLightningChanges) return
+    pureLightningReadAt = changes
+    publishPureLightning(status)
+  }
+
+  /** Counts changes to the setting. A status read that overlaps one is stale. */
+  private var pureLightningChanges = 0
+  private var pureLightningReadAt = 0
+
+  suspend fun setPureLightning(enabled: Boolean) {
+    // Leaving the screen must not lose the answer to a stored choice.
+    // The wallet can store it and still fail to answer. Counting the change
+    // makes the next read ask again.
+    pureLightningChanges++
+    try {
+      val status = withContext(NonCancellable) { inspect { it.setAutomaticChannel(enabled) } }
+      publishPureLightning(status)
+      if (enabled) saveOffer(PureLightningOffer.DISMISSED)
+    } finally { pureLightningChanges++ }
+  }
+
+  private fun publishPureLightning(status: AutomaticChannelStatus) {
+    val current = state.value
+    // The height changes with every block. Replace the reminder only then.
+    if (status.blocksUntilOnChain != current.pureLightning.status?.blocksUntilOnChain)
+      RefreshReminder.update(context, current.network, status)
+    mutable.update { it.copy(pureLightning = it.pureLightning.copy(status = status)) }
+  }
+
+  /** A payment that needed provider credit is the moment the upgrade helps. */
+  private fun offerPureLightning() {
+    if (state.value.pureLightning.offer == PureLightningOffer.NONE) saveOffer(PureLightningOffer.USEFUL)
+  }
+
+  fun dismissPureLightningOffer() = saveOffer(PureLightningOffer.DISMISSED)
+
+  private fun saveOffer(offer: PureLightningOffer) = preferenceChange {
+    preferences.pureLightningOffer(state.value.network, offer)
+    mutable.update { it.copy(pureLightning = it.pureLightning.copy(offer = offer)) }
   }
 
   fun loadOlderActivity() {
@@ -699,6 +755,7 @@ data class WalletUiState(
   val recoveryWords: List<String>? = null,
   val info: Info? = null,
   val balance: Balance? = null,
+  val pureLightning: PureLightning = PureLightning(),
   val recoverableSat: Long = 0,
   val refreshAmountSat: Long? = null,
   val refreshStatus: String = "",

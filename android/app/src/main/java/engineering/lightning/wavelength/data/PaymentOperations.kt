@@ -136,6 +136,7 @@ class PaymentOperations(
   private val receiptConsentEpoch: () -> String? = { null },
   private val saveReceiveFiat: (Entry, FiatRequestAmount) -> Unit = { _, _ -> },
   private val enroll: (PendingPayment, ReceiveResult) -> Unit = { _, _ -> },
+  private val onCreditUsed: () -> Unit = {},
 ) {
   private val mutable = MutableStateFlow(try { journal.read().let { PaymentUiState(pending = it.pending, unresolved = it.unresolved) } }
     catch (_: Exception) { PaymentUiState(blocked = true, error = "Payment tracking is unreadable. Do not send again until it is recovered.") })
@@ -194,6 +195,7 @@ class PaymentOperations(
       onEntry(result.entry)
       mutable.update { it.copy(result = result.entry, quote = null) }
       persist(null)
+      if (quote.creditPreview?.usesCredit == true) onCreditUsed()
     } catch (error: Exception) {
       if (error.message?.startsWith("send rejected before dispatch:") == true) persist(null)
       throw error

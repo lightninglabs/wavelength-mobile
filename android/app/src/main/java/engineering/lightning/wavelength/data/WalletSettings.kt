@@ -57,6 +57,7 @@ data class NetworkSettings(val endpoints: EndpointOverrides = EndpointOverrides(
     }
     return WalletConfig(dataDir = directory, network = network.wire,
       walletType = "lwwallet", serverTransport = "grpc", hostDrivenIngress = true,
+      arkChannelsEnabled = true,
       serverAddress = endpoints.operator.ifBlank { null }, swapServerAddress = endpoints.swap.ifBlank { null },
       swapNotificationIssuer = engineering.lightning.wavelength.BuildConfig.FIREBASE_RELAY_SWAP_ISSUER.takeIf {
         network.wire == engineering.lightning.wavelength.BuildConfig.FIREBASE_RELAY_NETWORK &&
@@ -95,6 +96,14 @@ class WalletPreferences(context: Context) {
     preferences.getString("${network.wire}.receive-fiat.$id", null)?.let {
       runCatching { Json.decodeFromString<FiatRequestAmount>(it) }.getOrNull()
     }
+
+  fun pureLightningOffer(network: WalletNetwork) = PureLightningOffer.entries.firstOrNull {
+    it.name == preferences.getString("${network.wire}.pure-lightning-offer", null)
+  } ?: PureLightningOffer.NONE
+
+  fun pureLightningOffer(network: WalletNetwork, value: PureLightningOffer) {
+    check(preferences.edit().putString("${network.wire}.pure-lightning-offer", value.name).commit()) { "Could not save this choice." }
+  }
 
   val autoLockDelay get() = AutoLockDelay.entries.firstOrNull {
     it.seconds == preferences.getInt("auto-lock-seconds", 0)
