@@ -338,36 +338,21 @@ class WalletSession(private val context: Context) {
     }
   }
 
-  /**
-   * Read the state while the setting is on. While it is off, one answer is
-   * enough until [again]: it asks the swap service whether to offer the setting.
-   */
+  private val pureLightningSetting = PureLightningSetting(
+    read = { activityRead { client.automaticChannel() } },
+    // Leaving the screen must not lose the answer to a stored choice.
+    submit = { enabled -> withContext(NonCancellable) { inspect { it.setAutomaticChannel(enabled) } } },
+  )
+
   internal suspend fun refreshPureLightning(again: Boolean = false) {
-    val known = state.value.pureLightning.status
-    if (!again && pureLightningReadAt == pureLightningChanges && known != null && !known.enabled &&
-      known.state == AutomaticChannelStatus.State.OFF) return
     val epoch = generation
-    val changes = pureLightningChanges
-    val status = activityRead { client.automaticChannel() } ?: return
-    if (epoch != generation || changes != pureLightningChanges) return
-    pureLightningReadAt = changes
-    publishPureLightning(status)
+    val status = pureLightningSetting.refresh(state.value.pureLightning.status, again) ?: return
+    if (epoch == generation) publishPureLightning(status)
   }
 
-  /** Counts changes to the setting. A status read that overlaps one is stale. */
-  private var pureLightningChanges = 0
-  private var pureLightningReadAt = 0
-
   suspend fun setPureLightning(enabled: Boolean) {
-    // Leaving the screen must not lose the answer to a stored choice.
-    // The wallet can store it and still fail to answer. Counting the change
-    // makes the next read ask again.
-    pureLightningChanges++
-    try {
-      val status = withContext(NonCancellable) { inspect { it.setAutomaticChannel(enabled) } }
-      publishPureLightning(status)
-      if (enabled) saveOffer(PureLightningOffer.DISMISSED)
-    } finally { pureLightningChanges++ }
+    publishPureLightning(pureLightningSetting.change(enabled))
+    if (enabled) saveOffer(PureLightningOffer.DISMISSED)
   }
 
   private fun publishPureLightning(status: AutomaticChannelStatus) {

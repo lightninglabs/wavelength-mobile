@@ -88,14 +88,15 @@ adb shell am instrument -w -e captureWalletScreens 1 \
 
 ### Against a live regtest
 
-`testPureLightningUpgradePayAndTurnOff` creates a wallet, waits for funds,
-upgrades, pays an invoice and turns it off again. It is skipped unless you pass
-the endpoints of a running operator, swap service and Esplora with channels
-turned on. Use the `http://` address of a REST gateway where the gRPC port needs
-a certificate. The operator must accept calls without a macaroon.
+`testPureLightningUpgradePayAndTurnOff` on iOS and `PureLightningRegtestTest` on
+Android create a wallet, wait for funds, upgrade, pay an invoice and turn it off
+again. They are skipped unless you pass the endpoints of a running operator,
+swap service and Esplora with channels turned on. Use the `http://` address of a
+REST gateway where the gRPC port needs a certificate. The operator must accept
+calls without a macaroon.
 
 1. Create an unpaid invoice of a few hundred sats on another Lightning node.
-2. Start the test. It prints `WAVELENGTH_FUND_THIS_ADDRESS=<address>`.
+2. Start the test. It logs `WAVELENGTH_FUND_THIS_ADDRESS=<address>`.
 3. Send at least 100,000 sats to the address, and keep mining a block every few
    seconds until the test ends.
 
@@ -109,10 +110,22 @@ make test-regtest TEST_ARGS=-only-testing:WavelengthUITests/WavelengthUITests/te
 
 ![Setting up, balance, review, sent, turning off and off](images/pure-lightning-ios-live.png)
 
+The Android emulator reaches the host at `10.0.2.2`. Use a disposable emulator:
+
+```bash
+adb shell am instrument -w -e liveRegtest 1 \
+  -e operator http://10.0.2.2:<port> -e swap http://10.0.2.2:<port> \
+  -e esplora http://10.0.2.2:<port> -e invoice lnbcrt... \
+  -e class engineering.lightning.wavelength.PureLightningRegtestTest \
+  engineering.lightning.wavelength.wallet.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+![Setting up, balance, review, sent, turning off and off](images/pure-lightning-android-live.png)
+
 ## Android screens
 
-The pictures come from the test above, which has no network. That is why Send and
-Receive are disabled.
+The pictures come from `PureLightningScreenTest`, which has no network. That is
+why Send and Receive are disabled.
 
 ![Offer, upgrade, setting up, ready and the setting](images/pure-lightning-android-1.png)
 ![Refreshing, moving on-chain, failed, low balance, Settings and waiting for funds](images/pure-lightning-android-2.png)

@@ -86,8 +86,9 @@ class PureLightningTest {
   }
 
   @Test fun everyNetworkAllowsChannels() {
-    WalletNetwork.entries.filter { it != WalletNetwork.REGTEST }.forEach {
-      assertTrue(NetworkSettings().config(it, "/wallets/${it.wire}").arkChannelsEnabled)
+    val endpoints = EndpointOverrides("127.0.0.1:1", "127.0.0.1:2", "http://127.0.0.1:3")
+    WalletNetwork.entries.forEach {
+      assertTrue(NetworkSettings(endpoints).config(it, "/wallets/${it.wire}").arkChannelsEnabled)
     }
   }
 }
