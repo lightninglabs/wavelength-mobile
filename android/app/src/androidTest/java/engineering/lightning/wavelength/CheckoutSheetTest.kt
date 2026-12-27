@@ -22,11 +22,12 @@ class CheckoutSheetTest {
       Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE)
         .setPackage(context.packageName), android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
     ).map { it.activityInfo.name }
-    listOf("lightning:lnbc1example", "bitcoin:bc1ptest", "wavelength:lnbc1example").forEach {
+    listOf("lightning:lnbc1example", "bitcoin:bc1ptest", "wavelength:lnbc1example",
+      "lnurlp://example.com").forEach {
       assertEquals(listOf(CheckoutActivity::class.java.name), handlers(it))
     }
     assertTrue(handlers("https://example.com").isEmpty())
-    assertTrue(handlers("lnurlp://example.com").isEmpty())
+    assertTrue(handlers("lnurlw://example.com").isEmpty())
   }
 
   @Test fun tapOrDragCancelsAndContinuousHoldPaysOnce() {

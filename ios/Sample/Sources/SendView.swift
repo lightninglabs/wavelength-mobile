@@ -38,10 +38,19 @@ struct SendView: View {
     @State private var confirmsSeparatePayment = false
 
     private let linkedReview: Bool
+    private let merchant: String?
+    @State private var lnurl: PaymentLink?
+
+    private var lnurlTarget: URL? {
+        let raw = destination.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard PaymentLink.isLNURL(raw) else { return nil }
+        return URL(string: raw.contains(":") ? raw : "lightning:" + raw)
+    }
 
     /// A fixed link arrives with a reviewed destination and a fresh quote.
     /// Amountless links enter the normal amount and currency flow.
-    init(destination: String = "", prepared: PrepareSendResult? = nil) {
+    init(destination: String = "", prepared: PrepareSendResult? = nil, merchant: String? = nil) {
+        self.merchant = merchant
         _destination = State(initialValue: destination)
         _quote = State(initialValue: prepared)
         linkedReview = prepared != nil
@@ -51,7 +60,7 @@ struct SendView: View {
     private var isLightning: Bool { normalizedDestination.lowercased().hasPrefix("ln") }
     private var requiresAmount: Bool { !isLightning || invoice?.amountSat == nil }
     private var canPrepare: Bool {
-        store.isReady && store.operatorAvailable && (!isLightning || (store.offchainAvailable && invoice != nil))
+        lnurlTarget == nil && store.isReady && store.operatorAvailable && (!isLightning || (store.offchainAvailable && invoice != nil))
     }
     private var maximumRequest: SendDraft? {
         guard canPrepare, sweepAll, requiresAmount, !normalizedDestination.isEmpty,
@@ -155,6 +164,9 @@ struct SendView: View {
                 }
             }
             .interactiveDismissDisabled(isLoading)
+            .sheet(item: $lnurl) { link in
+                PaymentLinkView(link: link).environmentObject(store)
+            }
             .sheet(isPresented: $showsScanner) {
                 PaymentQRCodeScannerView { destination = $0 }
             }
@@ -224,72 +236,81 @@ struct SendView: View {
                         Button("Paste") { destination = UIPasteboard.general.string ?? "" }
                     }
                 }
-                if let invoiceError {
+                if let lnurlTarget {
+                    Button("Open Lightning request") { lnurl = PaymentLink(url: lnurlTarget) }
+                        .buttonStyle(WalletButtonStyle())
+                } else if let invoiceError {
                     Text(PaymentFailure.message(invoiceError)).font(.footnote).foregroundStyle(WalletTheme.secondary)
                         .accessibilityIdentifier("send.invoiceError")
                 }
             }
-            if let signedAmount = invoice?.amountSat {
-                WalletAmount(amount: signedAmount)
-            } else if !isLightning || invoice != nil {
-                VStack(alignment: .leading, spacing: 10) {
-                    if sweepAll {
-                        if calculatingMaximum {
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                Text("Calculating…").foregroundStyle(WalletTheme.secondary)
-                            }.frame(minHeight: 65)
-                                .accessibilityIdentifier("send.calculatingMaximum")
-                        } else if let currentMaximum {
-                            if showsSweepDebit(currentMaximum) {
-                                Text("Balance debit").font(.subheadline).foregroundStyle(WalletTheme.secondary)
-                            }
-                            WalletAmount(amount: displayAmount(currentMaximum))
-                                .accessibilityIdentifier("send.maximumAmount")
-                        } else if normalizedDestination.isEmpty {
-                            Text("Add a destination to calculate the amount.")
-                                .font(.subheadline).foregroundStyle(WalletTheme.secondary)
-                        }
-                        if let maximumError {
-                            Text(PaymentFailure.message(maximumError))
-                                .font(.footnote).foregroundStyle(WalletTheme.secondary)
-                            HStack(spacing: 20) {
-                                Button("Try again") { Task { await calculateMaximum() } }
-                                    .disabled(calculatingMaximum)
-                                Button("Details") { errorMessage = maximumError }
-                            }
-                        }
-                    } else {
-                        amountEditor
-                    }
-                    Toggle("Use available balance", isOn: $sweepAll)
-                        .accessibilityIdentifier("send.useAvailableBalance")
-                }
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: sweepAll)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: calculatingMaximum)
+            if lnurlTarget == nil {
+                paymentOptions
             }
-            DisclosureGroup("Options", isExpanded: $showOptions) {
-                VStack(spacing: 18) {
-                    WalletField(title: "Note") { TextField("Optional", text: $note) }
-                    if isLightning {
-                        WalletField(title: "Maximum fee (sats)") {
-                            TextField("Automatic", text: $maxFee).keyboardType(.numberPad)
-                        }
-                    }
-                }.padding(.top, 18)
-            }
-            if !store.operatorAvailable || (isLightning && !store.offchainAvailable) {
-                Text("Configure a connection in Settings.").foregroundStyle(WalletTheme.secondary)
-            }
-            Button(action: prepare) {
-                if isLoading { ProgressView() } else { Text("Review") }
-            }
-            .buttonStyle(WalletButtonStyle())
-            .disabled(isLoading || !canPrepare || normalizedDestination.isEmpty ||
-                      (sweepAll && (calculatingMaximum || currentMaximum == nil)) ||
-                      (requiresAmount && !sweepAll && (enteredAmount == nil || (currency != .sats && loadingRate))))
-            .accessibilityIdentifier("send.review")
         }
+    }
+
+    @ViewBuilder private var paymentOptions: some View {
+        if let signedAmount = invoice?.amountSat {
+            WalletAmount(amount: signedAmount)
+        } else if !isLightning || invoice != nil {
+            VStack(alignment: .leading, spacing: 10) {
+                if sweepAll {
+                    if calculatingMaximum {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Calculating…").foregroundStyle(WalletTheme.secondary)
+                        }.frame(minHeight: 65)
+                            .accessibilityIdentifier("send.calculatingMaximum")
+                    } else if let currentMaximum {
+                        if showsSweepDebit(currentMaximum) {
+                            Text("Balance debit").font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                        }
+                        WalletAmount(amount: displayAmount(currentMaximum))
+                            .accessibilityIdentifier("send.maximumAmount")
+                    } else if normalizedDestination.isEmpty {
+                        Text("Add a destination to calculate the amount.")
+                            .font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                    }
+                    if let maximumError {
+                        Text(PaymentFailure.message(maximumError))
+                            .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                        HStack(spacing: 20) {
+                            Button("Try again") { Task { await calculateMaximum() } }
+                                .disabled(calculatingMaximum)
+                            Button("Details") { errorMessage = maximumError }
+                        }
+                    }
+                } else {
+                    amountEditor
+                }
+                Toggle("Use available balance", isOn: $sweepAll)
+                    .accessibilityIdentifier("send.useAvailableBalance")
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: sweepAll)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: calculatingMaximum)
+        }
+        DisclosureGroup("Options", isExpanded: $showOptions) {
+            VStack(spacing: 18) {
+                WalletField(title: "Note") { TextField("Optional", text: $note) }
+                if isLightning {
+                    WalletField(title: "Maximum fee (sats)") {
+                        TextField("Automatic", text: $maxFee).keyboardType(.numberPad)
+                    }
+                }
+            }.padding(.top, 18)
+        }
+        if !store.operatorAvailable || (isLightning && !store.offchainAvailable) {
+            Text("Configure a connection in Settings.").foregroundStyle(WalletTheme.secondary)
+        }
+        Button(action: prepare) {
+            if isLoading { ProgressView() } else { Text("Review") }
+        }
+        .buttonStyle(WalletButtonStyle())
+        .disabled(isLoading || !canPrepare || normalizedDestination.isEmpty ||
+                  (sweepAll && (calculatingMaximum || currentMaximum == nil)) ||
+                  (requiresAmount && !sweepAll && (enteredAmount == nil || (currency != .sats && loadingRate))))
+        .accessibilityIdentifier("send.review")
     }
 
     private var amountEditor: some View {
@@ -397,6 +418,7 @@ struct SendView: View {
         if !prepared.warning.isEmpty {
             Text(prepared.warning).font(.footnote).foregroundStyle(WalletTheme.secondary)
         }
+        if let merchant { receiptLine("Merchant", merchant) }
         if linkedReview { receiptLine("Wallet", store.network.title) }
         if linkedReview {
             HoldToPay { send(prepared) }
@@ -509,7 +531,7 @@ struct SendView: View {
         selectedCurrency = nil
         fiatDrafts = [:]
         rateChanged = false
-        guard isLightning else { return }
+        guard isLightning, lnurlTarget == nil else { return }
         let destination = normalizedDestination
         let network = store.network
         do {

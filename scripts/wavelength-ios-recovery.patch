@@ -1105,3 +1105,416 @@ index e7657cfd..332fa567 100644
  	}
  
  	return marshal(res)
+diff --git a/sdk/wavewalletdk/mobile/lnurlpay.go b/sdk/wavewalletdk/mobile/lnurlpay.go
+new file mode 100644
+index 000000000..65f44ebba
+--- /dev/null
++++ b/sdk/wavewalletdk/mobile/lnurlpay.go
+@@ -0,0 +1,246 @@
++//go:build mobile && wavewalletrpc && swapruntime
++
++package mobile
++
++import (
++	"context"
++	"crypto/sha256"
++	"encoding/json"
++	"errors"
++	"io"
++	"net"
++	"net/http"
++	"net/netip"
++	"net/url"
++	"regexp"
++	"strconv"
++	"strings"
++	"syscall"
++	"time"
++
++	"github.com/btcsuite/btcd/btcutil/bech32"
++	"github.com/btcsuite/btcd/chaincfg/v2"
++	"github.com/lightningnetwork/lnd/zpay32"
++)
++
++var (
++	errLink    = errors.New("unsupported LNURL payment link")
++	errTerms   = errors.New("invalid LNURL payment terms")
++	errInvoice = errors.New("invoice does not match the payment request")
++	domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
++)
++
++// LnurlPay implements just LUD-06. Inspect never contacts the merchant.
++// Fetch requires host consent. Invoice returns a verified payment request,
++// never a quote or a payment. Each call is independent of wallet startup.
++func LnurlPay(data []byte) ([]byte, error) {
++	var req struct {
++		Action, Link, Network, Token string
++		Amount                       int64
++	}
++	if json.Unmarshal(data, &req) != nil {
++		return nil, errLink
++	}
++	endpoint, err := payEndpoint(req.Link)
++	if err != nil {
++		return nil, err
++	}
++	switch req.Action {
++	case "inspect":
++		return json.Marshal(map[string]string{"domain": endpoint.Host})
++	case "fetch":
++		var terms payTerms
++		if err := merchantGet(endpoint, &terms); err != nil {
++			return nil, err
++		}
++		return terms.preview(endpoint.Host)
++	case "invoice":
++		var terms payTerms
++		if json.Unmarshal([]byte(req.Token), &terms) != nil {
++			return nil, errTerms
++		}
++		if _, err := terms.preview(endpoint.Host); err != nil {
++			return nil, err
++		}
++		if req.Amount < (terms.Min+999)/1000 || req.Amount > terms.Max/1000 {
++			return nil, errTerms
++		}
++		callback, _ := url.Parse(terms.Callback)
++		// Keep signed callback parameters byte-for-byte. The preview
++		// has already ruled out an existing amount.
++		if callback.RawQuery != "" {
++			callback.RawQuery += "&"
++		}
++		callback.RawQuery += "amount=" + strconv.FormatInt(req.Amount*1000, 10)
++		var response struct{ Pr, Status string }
++		if err := merchantGet(callback, &response); err != nil {
++			return nil, err
++		}
++		if response.Status == "ERROR" || !terms.matches(response.Pr, req.Network, req.Amount) {
++			return nil, errInvoice
++		}
++		return json.Marshal(map[string]string{"invoice": response.Pr})
++	default:
++		return nil, errLink
++	}
++}
++
++// payEndpoint decodes LUD-17 or the long Bech32 representation in LUD-01.
++func payEndpoint(raw string) (*url.URL, error) {
++	if len(raw) > 8192 {
++		return nil, errLink
++	}
++	for _, prefix := range []string{"wavelength:", "lightning:"} {
++		if strings.HasPrefix(strings.ToLower(raw), prefix) {
++			raw = strings.TrimPrefix(raw[len(prefix):], "//")
++		}
++	}
++	if strings.HasPrefix(strings.ToLower(raw), "lnurlp://") {
++		return merchantURL("https://" + raw[len("lnurlp://"):])
++	}
++	hrp, words, version, err := bech32.DecodeNoLimitWithVersion(raw)
++	if err != nil || hrp != "lnurl" || version != bech32.Version0 {
++		return nil, errLink
++	}
++	decoded, err := bech32.ConvertBits(words, 5, 8, false)
++	if err != nil {
++		return nil, errLink
++	}
++	return merchantURL(string(decoded))
++}
++
++// merchantURL deliberately supports public HTTPS DNS names only.
++func merchantURL(raw string) (*url.URL, error) {
++	u, err := url.Parse(raw)
++	if err != nil || u.Scheme != "https" || u.User != nil || strings.Contains(raw, "#") ||
++		len(raw) > 8192 || strings.HasSuffix(strings.ToLower(u.Host), ".onion") ||
++		len(u.Host) > 253 || !domainName.MatchString(strings.ToLower(u.Host)) {
++		return nil, errLink
++	}
++	u.Host = strings.ToLower(u.Host)
++	return u, nil
++}
++
++// payTerms keeps the original metadata string intact for the BOLT11 hash.
++type payTerms struct {
++	Tag, Callback, Metadata, Status string
++	Min                             int64 `json:"minSendable"`
++	Max                             int64 `json:"maxSendable"`
++}
++
++// preview restricts callbacks to the origin approved on the consent screen.
++// The host keeps the original terms in memory until the callback.
++func (t payTerms) preview(domain string) ([]byte, error) {
++	callback, err := merchantURL(t.Callback)
++	if err != nil || callback.Host != domain || t.Tag != "payRequest" || t.Status == "ERROR" ||
++		t.Min <= 0 || t.Max < t.Min || t.Max > 2_100_000_000_000_000_000 || (t.Min+999)/1000 > t.Max/1000 {
++		return nil, errTerms
++	}
++	query, err := url.ParseQuery(callback.RawQuery)
++	if err != nil || query.Has("amount") {
++		return nil, errTerms
++	}
++	// Only text/plain is required. Extension entries can carry JSON of
++	// any type. Never re-encode metadata before hashing the invoice.
++	var metadata [][]json.RawMessage
++	if json.Unmarshal([]byte(t.Metadata), &metadata) != nil {
++		return nil, errTerms
++	}
++	var description string
++	for _, entry := range metadata {
++		var kind string
++		if len(entry) < 2 || json.Unmarshal(entry[0], &kind) != nil || kind == "" {
++			return nil, errTerms
++		}
++		if kind != "text/plain" {
++			continue
++		}
++		if description != "" || json.Unmarshal(entry[1], &description) != nil ||
++			strings.TrimSpace(description) == "" {
++			return nil, errTerms
++		}
++	}
++	if description == "" {
++		return nil, errTerms
++	}
++	token, err := json.Marshal(t)
++	if err != nil {
++		return nil, err
++	}
++	return json.Marshal(map[string]any{"min": (t.Min + 999) / 1000, "max": t.Max / 1000,
++		"description": description, "token": string(token)})
++}
++
++// matches compares exact signed millisatoshis, never the rounded display amount.
++func (t payTerms) matches(pr, network string, sats int64) bool {
++	var params *chaincfg.Params
++	switch network {
++	case "signet":
++		params = &chaincfg.SigNetParams
++	case "mainnet":
++		params = &chaincfg.MainNetParams
++	case "testnet", "testnet3":
++		params = &chaincfg.TestNet3Params
++	case "regtest":
++		params = &chaincfg.RegressionNetParams
++	default:
++		return false
++	}
++	invoice, err := zpay32.Decode(pr, params)
++	return err == nil && invoice.MilliSat != nil && int64(*invoice.MilliSat) == sats*1000 &&
++		invoice.DescriptionHash != nil && *invoice.DescriptionHash == sha256.Sum256([]byte(t.Metadata)) &&
++		time.Now().Before(invoice.Timestamp.Add(invoice.Expiry()))
++}
++
++// Check the numeric address at socket creation, after DNS resolution. This
++// also applies to every fallback address and avoids a second DNS lookup.
++func publicMerchant(address string) bool {
++	target, err := netip.ParseAddrPort(address)
++	if err != nil {
++		return false
++	}
++	ip := target.Addr().Unmap()
++	// IPv6-only cellular networks can synthesize a NAT64 destination.
++	// Apply the same restrictions to the embedded IPv4 endpoint.
++	if netip.MustParsePrefix("64:ff9b::/96").Contains(ip) {
++		bytes := ip.As16()
++		ip = netip.AddrFrom4([4]byte(bytes[12:]))
++	}
++	return ip.Zone() == "" && ip.IsGlobalUnicast() && !ip.IsPrivate() &&
++		!netip.MustParsePrefix("100.64.0.0/10").Contains(ip) &&
++		!netip.MustParsePrefix("198.18.0.0/15").Contains(ip)
++}
++
++// One bounded request per user action. No cookies, proxy, redirects or URL
++// text in error messages. Preserve TLS hostname checks on the original URL.
++var merchantClient = &http.Client{
++	Timeout:       12 * time.Second,
++	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
++	Transport: &http.Transport{
++		DialContext: (&net.Dialer{ControlContext: func(_ context.Context, _, address string, _ syscall.RawConn) error {
++			if !publicMerchant(address) {
++				return errLink
++			}
++			return nil
++		}}).DialContext,
++		DisableKeepAlives: true, MaxResponseHeaderBytes: 16384,
++	},
++}
++
++// merchantGet caps even decompressed JSON responses.
++func merchantGet(endpoint *url.URL, out any) error {
++	resp, err := merchantClient.Get(endpoint.String())
++	if err != nil {
++		return errors.New("could not reach LNURL merchant")
++	}
++	defer resp.Body.Close()
++	if resp.StatusCode != http.StatusOK {
++		return errTerms
++	}
++	const limit = 65536
++	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
++	if err != nil || len(body) > limit || json.Unmarshal(body, out) != nil {
++		return errTerms
++	}
++	return nil
++}
+diff --git a/sdk/wavewalletdk/mobile/lnurlpay_test.go b/sdk/wavewalletdk/mobile/lnurlpay_test.go
+new file mode 100644
+index 000000000..3a6f15c13
+--- /dev/null
++++ b/sdk/wavewalletdk/mobile/lnurlpay_test.go
+@@ -0,0 +1,155 @@
++//go:build mobile && wavewalletrpc && swapruntime
++
++package mobile
++
++import (
++	"crypto/sha256"
++	"encoding/json"
++	"io"
++	"net/http"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/btcsuite/btcd/btcec/v2"
++	"github.com/btcsuite/btcd/btcec/v2/ecdsa"
++	"github.com/btcsuite/btcd/btcutil/bech32"
++	"github.com/btcsuite/btcd/chaincfg/v2"
++	"github.com/lightningnetwork/lnd/lnwire"
++	"github.com/lightningnetwork/lnd/zpay32"
++	"github.com/stretchr/testify/require"
++)
++
++// TestPayEndpoint checks raw and wrapped links, including long Bech32 codes.
++func TestPayEndpoint(t *testing.T) {
++	target := "https://shop.example/request?token=" + strings.Repeat("a", 80)
++	words, err := bech32.ConvertBits([]byte(target), 8, 5, true)
++	require.NoError(t, err)
++	code, err := bech32.Encode("lnurl", words)
++	require.NoError(t, err)
++	for _, raw := range []string{code, "lightning:" + strings.ToUpper(code),
++		"wavelength:lightning:" + code, "lnurlp:" + target[6:]} {
++		endpoint, err := payEndpoint(raw)
++		require.NoError(t, err)
++		require.Equal(t, target, endpoint.String())
++	}
++	for _, raw := range []string{"lnurl1bad", "lnurlp://user@shop.example/",
++		"lnurlp://localhost/", "lnurlp://127.0.0.1/", "lnurlp://shop.example:444/",
++		"lnurlp://host.onion/", "lnurlw://shop.example/", "https://shop.example/"} {
++		_, err := payEndpoint(raw)
++		require.Error(t, err, raw)
++	}
++}
++
++// TestMerchantSockets covers DNS answers and IPv4 mapped and NAT64 addresses.
++func TestMerchantSockets(t *testing.T) {
++	for _, addr := range []string{"127.0.0.1:443", "10.0.0.1:443", "169.254.169.254:443",
++		"100.64.0.1:443", "[::1]:443", "[fd12::1]:443", "[::ffff:192.168.1.1]:443",
++		"[64:ff9b::a00:1]:443"} {
++		require.False(t, publicMerchant(addr), addr)
++	}
++	require.True(t, publicMerchant("1.1.1.1:443"))
++	require.True(t, publicMerchant("[64:ff9b::101:101]:443"))
++}
++
++// TestPaymentTerms rejects changed origins, ambiguous amounts and non-pay links.
++func TestPaymentTerms(t *testing.T) {
++	terms := payTerms{Tag: "payRequest", Min: 1001, Max: 2999, Metadata: `[["text/plain","Coffee"]]`}
++	for _, callback := range []string{"https://other.example/pay", "https://shop.example/pay?amount=10", "http://shop.example/pay"} {
++		terms.Callback = callback
++		_, err := terms.preview("shop.example")
++		require.Error(t, err)
++	}
++	terms.Callback = "https://shop.example/pay"
++	for _, change := range []func(*payTerms){
++		func(v *payTerms) { v.Tag = "withdrawRequest" },
++		func(v *payTerms) { v.Max = 1999 },
++		func(v *payTerms) { v.Min = -1 },
++		func(v *payTerms) { v.Metadata = "[]" },
++		func(v *payTerms) { v.Status = "ERROR" },
++	} {
++		bad := terms
++		change(&bad)
++		_, err := bad.preview("shop.example")
++		require.Error(t, err)
++	}
++}
++
++// signOffer makes a fixed signed invoice, including fractional sat test cases.
++func signOffer(t *testing.T, metadata string, msat lnwire.MilliSatoshi, at time.Time) string {
++	t.Helper()
++	invoice, err := zpay32.NewInvoice(&chaincfg.SigNetParams, [32]byte{1}, at,
++		zpay32.DescriptionHash(sha256.Sum256([]byte(metadata))), zpay32.Amount(msat))
++	require.NoError(t, err)
++	key, _ := btcec.PrivKeyFromBytes([]byte{1})
++	pr, err := invoice.Encode(zpay32.MessageSigner{SignCompact: func(msg []byte) ([]byte, error) {
++		digest := sha256.Sum256(msg)
++		return ecdsa.SignCompact(key, digest[:], true), nil
++	}})
++	require.NoError(t, err)
++	return pr
++}
++
++type merchantStub func(*http.Request) (*http.Response, error)
++
++// RoundTrip implements an in-memory merchant with no network calls.
++func (s merchantStub) RoundTrip(r *http.Request) (*http.Response, error) { return s(r) }
++
++// TestLnurlCheckout exercises the entire JSON facade and signed binding.
++func TestLnurlCheckout(t *testing.T) {
++	const metadata = `[ ["text/plain","Coffee"],["example/data",{"v":1}] ]`
++	terms := payTerms{Tag: "payRequest", Min: 1001, Max: 2999, Metadata: metadata, Callback: "https://shop.example/pay?id=42&auth=a%20b%2fc"}
++	now := time.Now()
++	pr := signOffer(t, metadata, 2000, now)
++	require.False(t, terms.matches(pr, "mainnet", 2))
++	require.False(t, terms.matches(signOffer(t, metadata, 1999, now), "signet", 2))
++	require.False(t, terms.matches(signOffer(t, strings.ReplaceAll(metadata, " ", ""), 2000, now), "signet", 2))
++	require.False(t, terms.matches(signOffer(t, metadata, 2000, now.Add(-3*time.Hour)), "signet", 2))
++
++	original := merchantClient
++	t.Cleanup(func() { merchantClient = original })
++	calls := 0
++	merchantClient = &http.Client{Transport: merchantStub(func(r *http.Request) (*http.Response, error) {
++		calls++
++		var result any = terms
++		if calls == 1 {
++			require.Equal(t, "/offer", r.URL.RequestURI())
++		} else {
++			require.Equal(t, "/pay?id=42&auth=a%20b%2fc&amount=2000", r.URL.RequestURI())
++			result = map[string]string{"pr": pr}
++		}
++		data, err := json.Marshal(result)
++		require.NoError(t, err)
++		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
++	})}
++	req := map[string]any{"link": "lnurlp://shop.example/offer", "network": "signet"}
++	call := func(action string) ([]byte, error) {
++		req["action"] = action
++		raw, err := json.Marshal(req)
++		require.NoError(t, err)
++		return LnurlPay(raw)
++	}
++	raw, err := call("inspect")
++	require.NoError(t, err)
++	require.JSONEq(t, `{"domain":"shop.example"}`, string(raw))
++	require.Zero(t, calls)
++	raw, err = call("fetch")
++	require.NoError(t, err)
++	var shown struct {
++		Min, Max int64
++		Token    string
++	}
++	require.NoError(t, json.Unmarshal(raw, &shown))
++	require.EqualValues(t, 2, shown.Min)
++	require.EqualValues(t, 2, shown.Max)
++	req["token"] = shown.Token
++	req["amount"] = 1
++	_, err = call("invoice")
++	require.Error(t, err)
++	require.Equal(t, 1, calls)
++	req["amount"] = 2
++	raw, err = call("invoice")
++	require.NoError(t, err)
++	require.JSONEq(t, `{"invoice":"`+pr+`"}`, string(raw))
++	require.Equal(t, 2, calls)
++}

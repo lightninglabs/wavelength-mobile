@@ -132,6 +132,11 @@ enum Bindings {
         return try unwrap(MobileDeposit(req, &err), err)
     }
 
+    static func lnurlPay(_ req: Data) throws -> Data {
+        var err: NSError?
+        return try unwrap(MobileLnurlPay(req, &err), err)
+    }
+
     static func decodeInvoice(_ req: Data) throws -> Data {
         var err: NSError?
         return try unwrap(MobileDecodeInvoice(req, &err), err)
@@ -278,6 +283,7 @@ enum Bindings {
     static func receive(_ req: Data) throws -> Data { throw missing() }
     static func lookupReceive(_ req: Data) throws -> Data { throw missing() }
     static func deposit(_ req: Data) throws -> Data { throw missing() }
+    static func lnurlPay(_ req: Data) throws -> Data { throw missing() }
     static func decodeInvoice(_ req: Data) throws -> Data { throw missing() }
     static func prepareSend(_ req: Data) throws -> Data { throw missing() }
     static func sendPrepared(_ req: Data) throws -> Data { throw missing() }

@@ -62,6 +62,7 @@ import engineering.lightning.wavelength.data.WalletNetwork
 }
 
 internal fun scannedInvoice(payload: String, network: WalletNetwork): String? {
+  if (isLnurl(payload)) return payload
   val target = runCatching { SendDestination.parse(payload) }.getOrNull() ?: return null
   if (target.lightning) return target.value.takeIf(network::acceptsInvoice)
   val address = target.value.lowercase()

@@ -231,7 +231,7 @@ internal class SendAmounts {
   var details by remember(raw, network) { mutableStateOf<InvoiceDetails?>(null) }
   var failure by remember(raw, network) { mutableStateOf<String?>(null) }
   LaunchedEffect(raw, network) {
-    if (dest?.lightning == true) try { details = decode(dest.value, network.wire) }
+    if (dest?.lightning == true && !isLnurl(raw)) try { details = decode(dest.value, network.wire) }
     catch (e: kotlinx.coroutines.CancellationException) { throw e }
     catch (e: Exception) { failure = e.message }
   }
@@ -242,6 +242,16 @@ internal class SendAmounts {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       ScanInvoiceButton(network, enabled = true) { value -> invoice.edit { replace(0, length, value) } }
       TextButton({ invoice.edit { replace(0, length, clipboard.getText()?.text.orEmpty()) } }) { Text("Paste") }
+    }
+    if (isLnurl(raw)) {
+      val context = androidx.compose.ui.platform.LocalContext.current
+      WalletButton("Open Lightning request") {
+        val link = if (':' in raw) raw else "lightning:$raw"
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))
+          .setClass(context, engineering.lightning.wavelength.CheckoutActivity::class.java)
+        context.startActivity(intent)
+      }
+      return
     }
     if (raw.isNotBlank()) (parsed.exceptionOrNull()?.message ?: failure)?.let {
       Text(paymentFailure(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
