@@ -1,4 +1,5 @@
 import SwiftUI
+import WalletKit
 
 @main
 struct WavelengthApp: App {
@@ -21,6 +22,12 @@ struct WavelengthApp: App {
                     // Exercise form transitions without starting or funding a
                     // wallet. The idle store keeps payment dispatch disabled.
                     SendView().environmentObject(store)
+                } else if ProcessInfo.processInfo.arguments.contains("--fixed-link-test") {
+                    // An idle wallet rejects dispatch before any network call.
+                    let fixture = #"{"SendIntentID":"test","AmountSat":1000,"ExpectedFeeSat":0,"FeeKnown":true,"ExpectedTotalOutflowSat":1000,"Rail":"lightning","QuoteStatus":"ready","DestinationSummary":"test","PaymentHash":"","Warning":""}"#
+                    if let quote = try? JSONDecoder().decode(PrepareSendResult.self, from: Data(fixture.utf8)) {
+                        SendView(destination: "lntbs1fixture", prepared: quote).environmentObject(store)
+                    }
                 } else if ProcessInfo.processInfo.arguments.contains("--activity-pull-test") {
                     ActivityPullTestView()
                 } else {

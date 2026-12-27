@@ -29,6 +29,10 @@ targets:
     info:
       path: NotificationInfo.plist
       properties:
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Viewer
+            CFBundleURLName: engineering.lightning.wavelength.payment
+            CFBundleURLSchemes: [lightning, bitcoin, wavelength]
         CFBundleDisplayName: Wavelength
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleShortVersionString: $(MARKETING_VERSION)

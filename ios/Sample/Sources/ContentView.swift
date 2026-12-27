@@ -6,6 +6,8 @@ struct ContentView: View {
     @ObservedObject private var notifications = WalletNotifications.shared
     @State private var enteredBackground = true
 
+    @State private var paymentLink: PaymentLink?
+
     var body: some View {
         ZStack {
             content
@@ -46,6 +48,7 @@ struct ContentView: View {
             #endif
             switch phase {
             case .background:
+                paymentLink = nil
                 enteredBackground = true
                 store.lockForBackground()
                 notifications.enteredBackground()
@@ -61,6 +64,21 @@ struct ContentView: View {
                 break
             }
         }
+        .onOpenURL { url in
+            // Keep a cold-start request behind the wallet lock. Never let a
+            // second URL replace the payment already under review.
+            guard paymentLink == nil, !notifications.showsActivity else { return }
+            // With app lock disabled a Send or Receive sheet survives the
+            // browser round trip. Don't queue a hidden link behind a draft.
+            if !store.isSessionLocked, let modal = presentedSheet {
+                let alert = UIAlertController(title: "Payment link",
+                    message: "Close this screen, then open the payment link again.", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                modal.present(alert, animated: true)
+                return
+            }
+            paymentLink = PaymentLink(url: url)
+        }
         .sheet(isPresented: $notifications.showsActivity) {
             NavigationView {
                 WalletPage(onBottomPull: store.pullForOlderActivity) {
@@ -75,7 +93,7 @@ struct ContentView: View {
             if locked { notifications.showsActivity = false }
             else { notifications.reconcile() }
         }
-        .onChange(of: store.network) { _ in notifications.showsActivity = false; notifications.reconcile() }
+        .onChange(of: store.network) { _ in paymentLink = nil; notifications.showsActivity = false; notifications.reconcile() }
         .alert("Wavelength", isPresented: alertIsPresented) {
             Button("OK", role: .cancel) { store.alertMessage = nil }
         } message: {
@@ -105,10 +123,21 @@ struct ContentView: View {
                 UnlockWalletView()
             case .syncing, .ready:
                 WalletShellView()
+                    .sheet(item: $paymentLink) { link in
+                        PaymentLinkView(link: link).environmentObject(store)
+                    }
             case .failed(let message):
                 FailureView(message: message) { store.retry() }
             }
         }
+    }
+
+    /// Find the active presenter, including sheets inside the Send flow.
+    private var presentedSheet: UIViewController? {
+        var modal = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .compactMap { $0.keyWindow?.rootViewController?.presentedViewController }.first
+        while let next = modal?.presentedViewController { modal = next }
+        return modal
     }
 
     private var alertIsPresented: Binding<Bool> {
