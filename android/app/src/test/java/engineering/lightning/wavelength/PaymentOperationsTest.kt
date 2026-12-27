@@ -261,4 +261,44 @@ class PaymentOperationsTest {
     payments.prepare("lightning:LNBC1EXAMPLE", ""); runCurrent()
     assertEquals(quote, payments.state.value.quote)
   }
+
+  @Test fun checkoutReviewIsLocalAndConfirmationUsesTheJournalOnce() = runTest {
+    val gateway = Gateway().apply { lostResponse = true }
+    val journal = Journal()
+    var unlocked = true
+    val payments = PaymentOperations(backgroundScope, gateway, journal, { unlocked }, {})
+    val request = CheckoutRequest(SendDestination.parse("lntbs1example"), 999)
+    val review = payments.checkoutQuote(request, 999)
+    assertNull(payments.state.value.quote)
+    assertEquals(0, gateway.calls)
+    unlocked = false
+    assertFalse(payments.confirmCheckout(review))
+    unlocked = true
+    assertTrue(payments.confirmCheckout(review))
+    assertFalse(payments.confirmCheckout(review))
+    runCurrent()
+    assertEquals("intent", journal.value?.intentId)
+    assertFalse(payments.confirmCheckout(review))
+    payments.reconcile(listOf(accepted()))
+    assertEquals("payment", payments.state.value.result?.id)
+    assertEquals(1, gateway.calls)
+  }
+
+  @Test fun checkoutRejectsChangedAmountsAndPreservesAnExistingDraft() = runTest {
+    val gateway = Gateway()
+    val payments = PaymentOperations(backgroundScope, gateway, Journal(), { true }, {})
+    val request = CheckoutRequest(SendDestination.parse("lntbs1example"), null)
+    assertTrue(runCatching { payments.checkoutQuote(request, 2345) }.isFailure)
+    val review = payments.checkoutQuote(request, 999)
+    payments.prepare("lntbs1example", "")
+    runCurrent()
+    assertFalse(payments.confirmCheckout(review))
+    assertEquals(quote, payments.state.value.quote)
+    assertEquals(0, gateway.calls)
+
+    // Dismiss Send. Only a live draft should block a new checkout.
+    payments.clearPresentation()
+    assertNull(payments.state.value.quote)
+    assertTrue(payments.confirmCheckout(payments.checkoutQuote(request, 999)))
+  }
 }

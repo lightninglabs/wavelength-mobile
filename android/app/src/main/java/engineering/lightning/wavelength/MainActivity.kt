@@ -16,14 +16,10 @@ import engineering.lightning.wavelength.data.WalletAppearance
 import engineering.lightning.wavelength.ui.WalletApp
 import engineering.lightning.wavelength.ui.WalletTheme
 
-class MainActivity : FragmentActivity() {
-  private val wallet get() = (application as WalletApplication).wallet
-
+class MainActivity : WalletActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    if (!BuildConfig.DEBUG) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     wallet.openNotification(intent.getStringExtra("notification_network"),intent.getStringExtra("notification_receipt"))
-    enableEdgeToEdge()
     setContent {
       val state by wallet.state.collectAsStateWithLifecycle()
       val dark = when (state.appearance) { WalletAppearance.DARK -> true; WalletAppearance.LIGHT -> false; else -> isSystemInDarkTheme() }
@@ -36,11 +32,29 @@ class MainActivity : FragmentActivity() {
     setIntent(intent)
     wallet.openNotification(intent.getStringExtra("notification_network"),intent.getStringExtra("notification_receipt"))
   }
+}
 
-  override fun onStart() { super.onStart(); wallet.resume() }
-  override fun onStop() { wallet.pause(); super.onStop() }
+/** Both entry points obey the same device lock and own a single wallet session. */
+abstract class WalletActivity : FragmentActivity() {
+  protected val wallet get() = (application as WalletApplication).wallet
 
-  private fun authenticate(success: () -> Unit) {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    if (!BuildConfig.DEBUG) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    enableEdgeToEdge()
+  }
+
+  override fun onStart() {
+    super.onStart()
+    (application as WalletApplication).started(this)
+  }
+
+  override fun onStop() {
+    (application as WalletApplication).stopped(this)
+    super.onStop()
+  }
+
+  protected fun authenticate(success: () -> Unit) {
     val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
     if (!getSystemService(KeyguardManager::class.java).isDeviceSecure) {
       // Emulator and devices without a screen lock still use encrypted storage.
