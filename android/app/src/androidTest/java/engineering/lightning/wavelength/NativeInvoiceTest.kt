@@ -1,11 +1,17 @@
 package engineering.lightning.wavelength
 
+import engineering.lightning.wavewalletdk.client.LnurlPay
 import engineering.lightning.wavewalletdk.client.WalletClient
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class NativeInvoiceTest {
+  @Test fun resolvesDomainLocallyBeforeAnyConnection() = runBlocking {
+    assertEquals("shop.example", LnurlPay.domain("wavelength:lnurlp://SHOP.example/pay"))
+    assertTrue(runCatching { LnurlPay.domain("lnurlp://127.0.0.1/pay") }.isFailure)
+  }
+
   @Test fun validatesSignedTermsBeforeRequestingAnAmount() = runBlocking {
     val client = WalletClient()
     val open = client.decodeInvoice(OPEN, "regtest")

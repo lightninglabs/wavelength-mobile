@@ -37,6 +37,16 @@ class SendInvoiceScanTest {
     }
   }
 
+  @Test fun scanPreservesTheLnurlAndRequiresExplicitConsent() {
+    val link = "lnurlp://shop.example/request"
+    assertEquals(link, scannedInvoice(link, WalletNetwork.SIGNET))
+    openDraft()
+    compose.onNodeWithContentDescription("Invoice or Bitcoin address").performTextInput(link)
+    compose.onNodeWithText("Open Lightning request").assertExists()
+    compose.onNodeWithText("Review").assertDoesNotExist()
+    assertEquals(0, reviews)
+  }
+
   @Test fun scanAcceptsLightningForTheSelectedNetwork() {
     val expected = "LNTBS10N1EXAMPLE"
     assertEquals(expected, scannedInvoice(expected, WalletNetwork.SIGNET))

@@ -115,9 +115,18 @@ import kotlinx.coroutines.delay
     Text("Finish the current payment in Wavelength first.")
     return
   }
-  LaunchedEffect(link, wallet.network) {
+  var verified by remember(link, wallet.network) { mutableStateOf<Pair<String, String>?>(null) }
+  if (isLnurl(link) && verified == null) {
+    key(link, wallet.network) {
+      LnurlCheckout(link, wallet.network) { invoice, host -> verified = invoice to host }
+    }
+    return
+  }
+  verified?.let { Text(it.second, style = MaterialTheme.typography.titleLarge) }
+  val target = verified?.let { "lightning:" + it.first } ?: link
+  LaunchedEffect(target, wallet.network) {
     try {
-      val resolved = CheckoutRequest.resolve(link, wallet.network, decode)
+      val resolved = CheckoutRequest.resolve(target, wallet.network, decode)
       request = resolved
       amount = resolved.amount
     } catch (e: CancellationException) { throw e }
