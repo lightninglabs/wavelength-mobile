@@ -2,6 +2,20 @@ import XCTest
 
 /// Offline form coverage. Never starts, creates or funds a wallet.
 final class MaxSendUITests: XCTestCase {
+    /// The fixed request must stay consumed after a failed hold.
+    func testFailedFixedLinkNeverTurnsIntoAnEditablePayment() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--fixed-link-test", "-selectedNetwork", "signet"]
+        app.launch()
+        let pay = app.buttons["checkout.pay"]
+        XCTAssertTrue(pay.waitForExistence(timeout: 10))
+        pay.press(forDuration: 1.2)
+        XCTAssertTrue(app.staticTexts["checkout.outcome"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.textFields["send.destination"].exists)
+        XCTAssertFalse(pay.exists)
+        XCTAssertTrue(app.buttons["Close"].exists)
+    }
+
     func testMaximumHidesAndRestoresAmountOnBothRails() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

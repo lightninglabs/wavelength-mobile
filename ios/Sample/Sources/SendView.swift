@@ -37,6 +37,16 @@ struct SendView: View {
     @State private var showDetails = false
     @State private var confirmsSeparatePayment = false
 
+    private let linkedReview: Bool
+
+    /// A fixed link arrives with a reviewed destination and a fresh quote.
+    /// Amountless links enter the normal amount and currency flow.
+    init(destination: String = "", prepared: PrepareSendResult? = nil) {
+        _destination = State(initialValue: destination)
+        _quote = State(initialValue: prepared)
+        linkedReview = prepared != nil
+    }
+
     private var normalizedDestination: String { PaymentRequestParser.normalizedDestination(from: destination) }
     private var isLightning: Bool { normalizedDestination.lowercased().hasPrefix("ln") }
     private var requiresAmount: Bool { !isLightning || invoice?.amountSat == nil }
@@ -79,7 +89,8 @@ struct SendView: View {
     private var stage: String {
         if resultEntry != nil { return "result" }
         if store.pendingDispatch != nil { return "checking" }
-        return quote == nil ? "input" : "review"
+        if quote != nil { return "review" }
+        return linkedReview ? "dispatched" : "input"
     }
 
     var body: some View {
@@ -111,12 +122,26 @@ struct SendView: View {
                     }
                     Button("Check status") { Task { await store.refresh() } }
                         .buttonStyle(WalletButtonStyle())
-                    if pending.canStartSeparatePayment {
+                    if !linkedReview && pending.canStartSeparatePayment {
                         Button("Review another payment") { confirmsSeparatePayment = true }
                             .disabled(!store.canChangeNetwork)
                     }
                 } else if let quote {
                     review(quote)
+                } else if linkedReview {
+                    // A fixed request is consumed once. It must never become
+                    // an editable draft with the merchant's identity attached.
+                    if isLoading {
+                        ProgressView("Sending")
+                    } else {
+                        Text(PaymentFailure.message(errorMessage ?? "Check Activity for the payment result."))
+                            .accessibilityIdentifier("checkout.outcome")
+                        if let errorMessage, let detail = PaymentFailure.technicalDetails(errorMessage) {
+                            DisclosureGroup("Technical details") {
+                                ValueRow(label: "Error", value: detail, copyable: true)
+                            }
+                        }
+                    }
                 } else {
                     input.disabled(isLoading)
                 }
@@ -133,7 +158,7 @@ struct SendView: View {
             .sheet(isPresented: $showsScanner) {
                 PaymentQRCodeScannerView { destination = $0 }
             }
-            .sheet(isPresented: Binding(get: { errorMessage != nil && store.pendingDispatch == nil },
+            .sheet(isPresented: Binding(get: { !linkedReview && errorMessage != nil && store.pendingDispatch == nil },
                                                    set: { if !$0 { errorMessage = nil } })) {
                 PaymentErrorSheet(title: "Payment", message: errorMessage ?? "")
             }
@@ -147,7 +172,9 @@ struct SendView: View {
             } message: {
                 Text("It may still complete. Check Activity and the recipient before starting a separate payment. The original reference stays in Recovery → Payment checks.")
             }
-            .task(id: normalizedDestination + ":" + store.network.rawValue) { await inspectInvoice() }
+            .task(id: normalizedDestination + ":" + store.network.rawValue) {
+                if !linkedReview && quote == nil { await inspectInvoice() }
+            }
             .task(id: maximumRequest) { await calculateMaximum() }
             .task(id: rateRequest) {
                 if rateRequest != nil { await loadRates() }
@@ -370,12 +397,18 @@ struct SendView: View {
         if !prepared.warning.isEmpty {
             Text(prepared.warning).font(.footnote).foregroundStyle(WalletTheme.secondary)
         }
-        Button { send(prepared) } label: {
-            if isLoading { ProgressView() } else { Text("Confirm") }
+        if linkedReview { receiptLine("Wallet", store.network.title) }
+        if linkedReview {
+            HoldToPay { send(prepared) }
+                .disabled(isLoading)
+        } else {
+            Button { send(prepared) } label: {
+                if isLoading { ProgressView() } else { Text("Confirm") }
+            }
+            .buttonStyle(WalletButtonStyle()).disabled(isLoading)
+            .accessibilityIdentifier("send.confirm")
+            Button("Edit") { quote = nil }.disabled(isLoading)
         }
-        .buttonStyle(WalletButtonStyle()).disabled(isLoading)
-        .accessibilityIdentifier("send.confirm")
-        Button("Edit") { quote = nil }.disabled(isLoading)
     }
 
     private func receiptLine(_ label: String, _ value: String) -> some View {
@@ -496,7 +529,7 @@ struct SendView: View {
     }
 
     private func send(_ prepared: PrepareSendResult) {
-        guard !isLoading else { return }
+        guard !isLoading, quote?.sendIntentID == prepared.sendIntentID else { return }
         let isBalanceSweep = sweepAll && prepared.rail == "onchain"
         isLoading = true
         quote = nil
