@@ -28,6 +28,24 @@
         <service android:name=".background.WalletMessagingService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
         </service>
+        <!-- The calling browser stays underneath this short-lived activity. -->
+        <activity
+            android:name=".CheckoutActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Wavelength.Checkout"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lightning" />
+                <data android:scheme="bitcoin" />
+                <data android:scheme="wavelength" />
+            </intent-filter>
+        </activity>
         <activity
             android:name="engineering.lightning.wavelength.MainActivity"
             android:exported="true">

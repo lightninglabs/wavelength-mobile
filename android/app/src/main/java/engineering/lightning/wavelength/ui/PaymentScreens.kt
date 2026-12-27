@@ -109,7 +109,12 @@ internal fun paymentHandleTopPadding(bodySpace: Int, safeTop: Int): Int {
     confirmButton = { TextButton({ separate = false; session.payments.startSeparatePayment(); screen = "Send" }) { Text("Review separate payment") } },
     dismissButton = { TextButton({ separate = false }) { Text("Cancel") } })
   if (screen != null) {
-    val dismiss = { if (!payment.busy) screen = null }
+    val dismiss = {
+      if (!payment.busy) {
+        if (screen == "Send") session.payments.clearPresentation()
+        screen = null
+      }
+    }
     ModalBottomSheet(onDismissRequest = dismiss,
       sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
       dragHandle = { PaymentDragHandle() },
@@ -365,7 +370,7 @@ internal class SendAmounts {
   }
 }
 
-@Composable private fun AmountInput(amount: TextFieldState, focus: FocusRequester? = null,
+@Composable internal fun AmountInput(amount: TextFieldState, focus: FocusRequester? = null,
   currency: ReceiveCurrency = ReceiveCurrency.SATS, enabled: Boolean = true,
   onCurrencySelected: ((ReceiveCurrency) -> Unit)? = null) {
   val centered = focus != null
@@ -598,7 +603,7 @@ private suspend fun loadFiatRates(currency: ReceiveCurrency): YadioRateTable? = 
   if (request.isNotEmpty()) RequestCard(request, showAddress = entry.request?.lightningInvoice.isNullOrEmpty())
 }
 
-@Composable private fun ReceiptRow(label: String, value: String) {
+@Composable internal fun ReceiptRow(label: String, value: String) {
   Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
     Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(value)
   }

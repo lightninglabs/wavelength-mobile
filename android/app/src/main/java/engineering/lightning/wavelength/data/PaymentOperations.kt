@@ -176,8 +176,34 @@ class PaymentOperations(
     mutable.update { it.copy(quote = quote, quotedFiat = fiatAmount, balanceSweep = maximum && !dest.lightning, result = null, error = null) }
   }
 
+  /** Keep an external preview local to its sheet, outside the regular Send draft. */
+  internal suspend fun checkoutQuote(request: CheckoutRequest, amount: Long): PrepareSendResult {
+    check(allowed() && !state.value.busy && !state.value.blocked && state.value.pending == null) {
+      "Finish the current payment in Wavelength first."
+    }
+    require(amount in 1..MAX_SAT && (request.amount == null || amount == request.amount))
+    val target = request.destination
+    require(!target.lightning || network.acceptsInvoice(target.value))
+    val supplied = if (target.lightning && request.amount != null) 0L else amount
+    val quote = gateway.prepare(SendTerms(target, supplied, false, 0, ""))
+    require(quote.amountSat == amount && quote.sendIntentId.isNotBlank()) { "The payment amount changed. Review it again." }
+    return quote
+  }
+
+  /** Only a completed hold can pass the sheet's exact preview to the shared journal. */
+  internal fun confirmCheckout(quote: PrepareSendResult): Boolean {
+    val current = state.value
+    if (!allowed() || current.busy || current.pending != null || current.blocked || current.quote != null) return false
+    mutable.update { it.copy(result = null, balanceSweep = false) }
+    launch { dispatch(quote) }
+    return true
+  }
+
   fun send() = launch {
-    val quote = mutable.value.quote ?: error("Review the payment first.")
+    dispatch(mutable.value.quote ?: error("Review the payment first."))
+  }
+
+  private suspend fun dispatch(quote: PrepareSendResult) {
     require(quote.expiresAtUnix == 0L || Instant.now().epochSecond < quote.expiresAtUnix) { "Quote expired. Review again." }
     check(quote.paymentHash.isBlank() || state.value.unresolved.none {
       it.kind == "send" && it.paymentHash == quote.paymentHash

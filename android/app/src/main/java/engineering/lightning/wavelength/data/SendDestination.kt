@@ -11,7 +11,7 @@ internal fun wholeSats(text: String): Long? =
 
 data class SendDestination(val value: String, val lightning: Boolean, val requestedSat: Long? = null) {
   companion object {
-    fun parse(raw: String): SendDestination {
+    fun parse(raw: String, checkCombinedAmount: Boolean = false): SendDestination {
       val trimmed = raw.trim()
       fun decode(value: String) = URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
       fun lightning(value: String): SendDestination {
@@ -30,15 +30,17 @@ data class SendDestination(val value: String, val lightning: Boolean, val reques
         .groupBy({ decode(it.substringBefore('=')).lowercase() }, { decode(it.substringAfter('=', "")) })
       require(params.keys.none { it.startsWith("req-") }) { "Unsupported required Bitcoin payment option." }
       require(listOf("amount", "lightning").none { (params[it]?.size ?: 0) > 1 }) { "Conflicting Bitcoin payment options." }
-      params["lightning"]?.single()?.let { return lightning(it) }
-      val address = decode(target.substringBefore('?'))
-      require(address.isNotBlank()) { "Missing Bitcoin address." }
+      val invoice = params["lightning"]?.single()
+      if (invoice != null && !checkCombinedAmount) return lightning(invoice)
       val sats = params["amount"]?.single()?.let { amount ->
         require(Regex("[0-9]{1,8}(\\.[0-9]{1,8})?").matches(amount)) { "Invalid Bitcoin amount." }
         BigDecimal(amount).movePointRight(8).longValueExact().also {
           require(it in 1..MAX_SAT) { "Invalid Bitcoin amount." }
         }
       }
+      if (invoice != null) return lightning(invoice).copy(requestedSat = sats)
+      val address = decode(target.substringBefore('?'))
+      require(address.isNotBlank()) { "Missing Bitcoin address." }
       return SendDestination(address, false, sats)
     }
   }
