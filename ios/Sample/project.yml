@@ -32,7 +32,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleTypeRole: Viewer
             CFBundleURLName: engineering.lightning.wavelength.payment
-            CFBundleURLSchemes: [lightning, bitcoin, wavelength]
+            CFBundleURLSchemes: [lightning, bitcoin, wavelength, lnurlp]
         CFBundleDisplayName: Wavelength
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleShortVersionString: $(MARKETING_VERSION)

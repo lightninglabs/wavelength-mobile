@@ -6,6 +6,16 @@ struct PaymentLink: Identifiable {
     let id = UUID()
     let url: URL
 
+    /// Classification only. The shared binding validates the entire URL.
+    static func isLNURL(_ raw: String) -> Bool {
+        var payload = raw.lowercased()
+        for prefix in ["wavelength:", "lightning:"] where payload.hasPrefix(prefix) {
+            payload.removeFirst(prefix.count)
+            if payload.hasPrefix("//") { payload.removeFirst(2) }
+        }
+        return payload.hasPrefix("lnurl1") || payload.hasPrefix("lnurlp:")
+    }
+
     struct Request: Equatable {
         let destination: String
         let amount: Int64?
@@ -66,26 +76,45 @@ struct PaymentLinkView: View {
     @State private var destination: String?
     @State private var prepared: PrepareSendResult?
     @State private var failure: String?
+    @State private var merchant: String?
+    @State private var verified: String?
+
+    private var needsOffer: Bool {
+        verified == nil && PaymentLink.isLNURL(link.url.absoluteString)
+    }
+
+    /// Check wallet state before offering to contact a merchant.
+    private var blockedReason: String? {
+        if store.pendingDispatch != nil { return "Check the previous payment in Activity first." }
+        return failure
+    }
 
     var body: some View {
         Group {
             if let destination {
-                SendView(destination: destination, prepared: prepared)
+                SendView(destination: destination, prepared: prepared, merchant: merchant)
+            } else if needsOffer, store.isReady, blockedReason == nil {
+                LnurlCheckout(link: link.url.absoluteString, network: store.network) { invoice, host in
+                    merchant = host
+                    verified = invoice
+                }
             } else {
                 VStack(spacing: 24) {
-                    if let failure { Text(failure) }
+                    if let blockedReason { Text(blockedReason) }
                     else { ProgressView("Checking payment") }
                     Button("Close") { dismiss() }
                 }.padding(24)
             }
         }
-        .task(id: store.isReady) {
-            guard store.isReady, destination == nil, failure == nil else { return }
+        .task(id: store.isReady && !needsOffer) {
+            guard store.isReady, !needsOffer, destination == nil, failure == nil else { return }
             do {
                 guard store.pendingDispatch == nil else {
                     throw WalletActionError(message: "Check the previous payment in Activity first.")
                 }
-                let request = try link.request(network: store.network)
+                let request = try verified.map {
+                    PaymentLink.Request(destination: $0, amount: nil, lightning: true)
+                } ?? link.request(network: store.network)
                 var amount = request.amount
                 if request.lightning {
                     let invoice = try await store.decodeInvoice(request.destination)

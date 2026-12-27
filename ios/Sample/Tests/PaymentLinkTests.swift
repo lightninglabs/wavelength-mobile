@@ -1,9 +1,24 @@
 import XCTest
+import WalletKit
 @testable import Wavelength
 
 final class PaymentLinkTests: XCTestCase {
     private func parse(_ raw: String) throws -> PaymentLink.Request {
         try PaymentLink(url: XCTUnwrap(URL(string: raw))).request(network: .signet)
+    }
+
+    func testLocalMerchantInspection() async throws {
+        for raw in ["lnurlp://SHOP.example/pay", "wavelength:lnurlp://shop.example/pay"] {
+            XCTAssertTrue(PaymentLink.isLNURL(raw))
+            let host = try await LnurlPay.domain(raw)
+            XCTAssertEqual(host, "shop.example")
+        }
+        XCTAssertTrue(PaymentLink.isLNURL("lightning:LNURL1EXAMPLE"))
+        XCTAssertFalse(PaymentLink.isLNURL("lightning:lntbs1invoice"))
+        do {
+            _ = try await LnurlPay.domain("lnurlp://127.0.0.1/pay")
+            XCTFail("Accepted an IP literal")
+        } catch { }
     }
 
     func testExactAmountsAndPreferredInvoice() throws {
